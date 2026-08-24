@@ -1,0 +1,17 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+
+# Secrets — NEVER commit. Real values live in ~/.secrets/reolink/
+secrets/
+*.secret.json
+credentials.json
+config.local.json
+*.env
+.env*
