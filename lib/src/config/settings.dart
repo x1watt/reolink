@@ -94,10 +94,12 @@ class Settings extends ChangeNotifier {
 
   // ---- which triggers notify --------------------------------------------
 
+  // Motion defaults on because the camera-side detection zone keeps it to the
+  // entrance; without a zone it would fire on every passer-by.
   static const _defaultTriggers = {
     DoorbellTrigger.visitor: true,
     DoorbellTrigger.person: true,
-    DoorbellTrigger.motion: false,
+    DoorbellTrigger.motion: true,
     DoorbellTrigger.vehicle: false,
     DoorbellTrigger.animal: false,
   };

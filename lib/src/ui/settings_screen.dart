@@ -4,6 +4,7 @@ import '../app_controller.dart';
 import '../config/device_config.dart';
 import '../config/settings.dart';
 import '../reolink/event_poller.dart';
+import 'zone_editor.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -139,6 +140,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               divisions: 11,
               label: '${s.clipSeconds}s',
               onChanged: (v) => s.setClipSeconds(v.round()),
+            ),
+
+            _section('Detection zone'),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.crop_free),
+              title: const Text('Edit the watched area'),
+              subtitle: const Text(
+                'Paint the entrance over a live snapshot. Enforced on the '
+                'camera, so movement elsewhere never reaches the app.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: widget.controller.api == null
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<bool>(
+                        builder: (_) =>
+                            ZoneEditorScreen(api: widget.controller.api!),
+                      ),
+                    ),
             ),
 
             _section('Triggers'),

@@ -62,6 +62,9 @@ class AppController extends ChangeNotifier {
   List<Capture> get captures => List.unmodifiable(_captures.reversed);
   bool get isConfigured => _config != null;
 
+  /// The live API client, for screens that talk to the camera directly.
+  ReolinkApi? get api => _api;
+
   void _addLog(String text) {
     _log.add(LogLine(DateTime.now(), text));
     if (_log.length > 300) _log.removeRange(0, _log.length - 300);

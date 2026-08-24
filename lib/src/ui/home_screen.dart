@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../config/settings.dart';
 import '../reolink/event_poller.dart';
+import 'zone_editor.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -65,6 +66,19 @@ class HomeScreen extends StatelessWidget {
                         : () => controller.simulateRing(),
                     icon: const Icon(Icons.notifications_active),
                     label: const Text('Test ring'),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton.icon(
+                    onPressed: controller.api == null
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute<bool>(
+                              builder: (_) =>
+                                  ZoneEditorScreen(api: controller.api!),
+                            ),
+                          ),
+                    icon: const Icon(Icons.crop_free),
+                    label: const Text('Detection zone'),
                   ),
                 ],
               ),

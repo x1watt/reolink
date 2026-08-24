@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../config/device_config.dart';
+import 'detection_zone.dart';
 
 /// The camera rejected the call. [rspCode] -6 means "please login first",
 /// which is also the fingerprint used to recognise a Reolink device.
@@ -242,6 +243,31 @@ class ReolinkApi {
     final v = await call('GetLocalLink', param: const {});
     final link = v['LocalLink'] as Map<String, dynamic>?;
     return link?['mac'] as String?;
+  }
+
+  // ---- detection zones ---------------------------------------------------
+
+  Future<MdAlarmConfig> getMotionZone() async {
+    final v = await call('GetMdAlarm');
+    return MdAlarmConfig.fromJson(v['MdAlarm'] as Map<String, dynamic>);
+  }
+
+  Future<void> setMotionZone(MdAlarmConfig config) async {
+    await call('SetMdAlarm', param: {'MdAlarm': config.toJson()});
+  }
+
+  /// [aiType] is one of the keys reported under `ai` by `GetEvents`, e.g.
+  /// `people`, `vehicle`, `dog_cat`.
+  Future<AiAlarmConfig> getAiZone(String aiType) async {
+    final v = await call(
+      'GetAiAlarm',
+      param: {'channel': channel, 'ai_type': aiType},
+    );
+    return AiAlarmConfig.fromJson(v['AiAlarm'] as Map<String, dynamic>);
+  }
+
+  Future<void> setAiZone(AiAlarmConfig config) async {
+    await call('SetAiAlarm', param: {'AiAlarm': config.toJson()});
   }
 
   /// A JPEG straight from the sensor. Used for the notification thumbnail and

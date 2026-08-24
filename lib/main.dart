@@ -13,7 +13,12 @@ import 'src/reolink/event_poller.dart';
 import 'src/ui/home_screen.dart';
 import 'src/ui/live_view.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  // Started by the autostart entry at login, the window would otherwise jump
+  // in front of whatever you are doing every boot. Minimised it still polls,
+  // and a ring raises it.
+  final startMinimized = args.contains('--start-minimized');
+
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
 
@@ -27,7 +32,11 @@ Future<void> main() async {
         title: 'Reolink doorbell',
       ),
       () async {
-        await windowManager.show();
+        if (startMinimized) {
+          await windowManager.hide();
+        } else {
+          await windowManager.show();
+        }
       },
     );
   }
