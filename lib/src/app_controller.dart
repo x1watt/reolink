@@ -55,6 +55,7 @@ class AppController extends ChangeNotifier {
   /// as a badge on the system-tray icon; cleared when the window is brought up.
   int _unread = 0;
   DoorbellTrigger? _lastUnreadTrigger;
+  int _popupRequests = 0; // times the app was asked to pop to the front
 
   /// Raised when a trigger should bring the live view to the front.
   final _openLiveView = StreamController<DoorbellEvent>.broadcast();
@@ -72,6 +73,7 @@ class AppController extends ChangeNotifier {
   bool get isConfigured => _config != null;
 
   int get unread => _unread;
+  int get popupRequests => _popupRequests;
   DoorbellTrigger? get lastUnreadTrigger => _lastUnreadTrigger;
 
   /// The live API client, for screens that talk to the camera directly.
@@ -228,9 +230,14 @@ class AppController extends ChangeNotifier {
       urgent: isRing,
     );
 
-    // Only the doorbell button brings the app to the front. Motion and AI
-    // detections still notify and record, but must not interrupt with a popup.
-    if (settings.ringAction == RingAction.popup && isRing) {
+    // The doorbell button and a detected person bring the app to the front.
+    // Motion and other AI detections still notify and record, but must not
+    // interrupt with a popup.
+    final popsUp =
+        event.trigger == DoorbellTrigger.visitor ||
+        event.trigger == DoorbellTrigger.person;
+    if (settings.ringAction == RingAction.popup && popsUp) {
+      _popupRequests++;
       _openLiveView.add(event);
     }
 

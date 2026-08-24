@@ -21,6 +21,7 @@ class DebugServer {
     required this.settings,
     this.onOpenLive,
     this.onCloseLive,
+    this.onHide,
     this.port = 8787,
     this.public = false,
   });
@@ -33,6 +34,9 @@ class DebugServer {
 
   /// Pops the live view if it is open.
   final void Function()? onCloseLive;
+
+  /// Hides the window the way the close button does (for testing raises).
+  final void Function()? onHide;
 
   final int port;
   final bool public;
@@ -171,6 +175,7 @@ class DebugServer {
             'POST /reconnect',
             'POST /live/open',
             'POST /live/close',
+            'POST /window/hide',
           ],
         }, status: 404);
     }
@@ -205,6 +210,7 @@ class DebugServer {
       },
       'captures': controller.captures.length,
       'unread': controller.unread,
+      'popupRequests': controller.popupRequests,
       'muted': controller.isMuted,
       'muteRemainingSec': controller.muteRemaining?.inSeconds,
     };

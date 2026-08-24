@@ -145,6 +145,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
       public: widget.debugApiPublic,
       onOpenLive: ({String? headline}) => _openLive(headline: headline),
       onCloseLive: () => _navigator.currentState?.popUntil((r) => r.isFirst),
+      onHide: () => unawaited(windowManager.hide()),
     );
     _debug = server;
     unawaited(server.start());
