@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import 'src/app_controller.dart';
 import 'src/config/credential_store.dart';
 import 'src/config/settings.dart';
+import 'src/debug/debug_server.dart';
 import 'src/notify/notifier.dart';
 import 'src/reolink/event_poller.dart';
 import 'src/ui/home_screen.dart';
@@ -18,6 +19,8 @@ Future<void> main(List<String> args) async {
   // in front of whatever you are doing every boot. Minimised it still polls,
   // and a ring raises it.
   final startMinimized = args.contains('--start-minimized');
+  final debugApi = _debugApiPort(args);
+  final debugApiPublic = args.contains('--debug-api-public');
 
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
@@ -44,8 +47,28 @@ Future<void> main(List<String> args) async {
       settings: settings,
       credentials: credentials,
       startMinimized: startMinimized && isDesktop,
+      debugApiPort: debugApi,
+      debugApiPublic: debugApiPublic,
     ),
   );
+}
+
+/// Reads `--debug-api` (default 8787) or `--debug-api=<port>`; null if absent.
+/// On by default in debug builds so the control API is always there while
+/// developing; release builds must pass the flag.
+int? _debugApiPort(List<String> args) {
+  for (final a in args) {
+    if (a == '--debug-api') return 8787;
+    if (a.startsWith('--debug-api=')) {
+      return int.tryParse(a.substring('--debug-api='.length)) ?? 8787;
+    }
+  }
+  var isDebug = false;
+  assert(() {
+    isDebug = true;
+    return true;
+  }());
+  return isDebug ? 8787 : null;
 }
 
 class DoorbellApp extends StatefulWidget {
@@ -54,11 +77,15 @@ class DoorbellApp extends StatefulWidget {
     required this.settings,
     required this.credentials,
     this.startMinimized = false,
+    this.debugApiPort,
+    this.debugApiPublic = false,
   });
 
   final Settings settings;
   final CredentialStore credentials;
   final bool startMinimized;
+  final int? debugApiPort;
+  final bool debugApiPublic;
 
   @override
   State<DoorbellApp> createState() => _DoorbellAppState();
@@ -90,13 +117,32 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
       unawaited(windowManager.setPreventClose(true));
     }
     unawaited(_controller.start());
+    _maybeStartDebugServer();
     if (widget.startMinimized) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _goToBackground());
     }
   }
 
+  DebugServer? _debug;
+
+  void _maybeStartDebugServer() {
+    final port = widget.debugApiPort;
+    if (port == null) return;
+    final server = DebugServer(
+      controller: _controller,
+      settings: widget.settings,
+      port: port,
+      public: widget.debugApiPublic,
+      onOpenLive: ({String? headline}) => _openLive(headline: headline),
+      onCloseLive: () => _navigator.currentState?.popUntil((r) => r.isFirst),
+    );
+    _debug = server;
+    unawaited(server.start());
+  }
+
   @override
   void dispose() {
+    _debug?.stop();
     windowManager.removeListener(this);
     _openSub?.cancel();
     _controller.dispose();

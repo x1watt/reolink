@@ -1,0 +1,208 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../app_controller.dart';
+import '../config/settings.dart';
+import '../reolink/event_poller.dart';
+
+/// A small local HTTP control/inspection API for the running app.
+///
+/// It exists so the app can be driven and inspected without a GUI or
+/// screenshots: query connection state, read the activity log, fire a test
+/// ring or XPRS broadcast, open or close the live view, force a reconnect.
+///
+/// Bound to loopback by default. Enable with `--debug-api` (port 8787) or
+/// `--debug-api=<port>`; bind on all interfaces with `--debug-api-public`
+/// (use only on a trusted LAN — every endpoint is unauthenticated).
+class DebugServer {
+  DebugServer({
+    required this.controller,
+    required this.settings,
+    this.onOpenLive,
+    this.onCloseLive,
+    this.port = 8787,
+    this.public = false,
+  });
+
+  final AppController controller;
+  final Settings settings;
+
+  /// Opens the live view; the optional headline mirrors a ring banner.
+  final void Function({String? headline})? onOpenLive;
+
+  /// Pops the live view if it is open.
+  final void Function()? onCloseLive;
+
+  final int port;
+  final bool public;
+
+  HttpServer? _server;
+
+  Future<void> start() async {
+    if (_server != null) return;
+    final address = public
+        ? InternetAddress.anyIPv4
+        : InternetAddress.loopbackIPv4;
+    final server = await HttpServer.bind(address, port, shared: true);
+    _server = server;
+    // ignore: avoid_print
+    print('debug API on http://${address.address}:$port');
+    unawaited(_serve(server));
+  }
+
+  Future<void> stop() async {
+    await _server?.close(force: true);
+    _server = null;
+  }
+
+  Future<void> _serve(HttpServer server) async {
+    await for (final req in server) {
+      try {
+        await _handle(req);
+      } catch (e) {
+        _json(req, {'ok': false, 'error': '$e'}, status: 500);
+      }
+    }
+  }
+
+  Future<void> _handle(HttpRequest req) async {
+    final path = req.uri.path;
+    final method = req.method;
+
+    // Simple router. GET is inspection, POST is action.
+    switch ('$method $path') {
+      case 'GET /health':
+        return _json(req, {'ok': true});
+
+      case 'GET /status':
+        return _json(req, _status());
+
+      case 'GET /log':
+        final n = int.tryParse(req.uri.queryParameters['n'] ?? '') ?? 50;
+        return _json(req, {
+          'ok': true,
+          'log': controller.log
+              .take(n)
+              .map((l) => {'at': l.at.toIso8601String(), 'text': l.text})
+              .toList(),
+        });
+
+      case 'GET /events':
+        return _json(req, {'ok': true, 'events': _events()});
+
+      case 'GET /captures':
+        return _json(req, {
+          'ok': true,
+          'captures': controller.captures
+              .map(
+                (c) => {
+                  'at': c.at.toIso8601String(),
+                  'trigger': c.trigger,
+                  'snapshot': c.snapshotPath,
+                  'clip': c.clipPath,
+                },
+              )
+              .toList(),
+        });
+
+      case 'POST /ring':
+        await controller.simulateRing();
+        return _json(req, {'ok': true, 'did': 'simulateRing'});
+
+      case 'POST /xprs/test':
+        final ok = await controller.sendXprsTest();
+        return _json(req, {'ok': ok, 'did': 'xprs broadcast'});
+
+      case 'POST /reconnect':
+        final config = controller.config;
+        if (config == null) {
+          return _json(req, {'ok': false, 'error': 'no config'}, status: 400);
+        }
+        unawaited(controller.connect(config));
+        return _json(req, {'ok': true, 'did': 'reconnect'});
+
+      case 'POST /live/open':
+        onOpenLive?.call(headline: 'Debug: live view');
+        return _json(req, {'ok': onOpenLive != null, 'did': 'open live'});
+
+      case 'POST /live/close':
+        onCloseLive?.call();
+        return _json(req, {'ok': onCloseLive != null, 'did': 'close live'});
+
+      default:
+        return _json(req, {
+          'ok': false,
+          'error': 'no route for $method $path',
+          'routes': const [
+            'GET /health',
+            'GET /status',
+            'GET /log?n=',
+            'GET /events',
+            'GET /captures',
+            'POST /ring',
+            'POST /xprs/test',
+            'POST /reconnect',
+            'POST /live/open',
+            'POST /live/close',
+          ],
+        }, status: 404);
+    }
+  }
+
+  Map<String, dynamic> _status() {
+    final c = controller.config;
+    final info = controller.deviceInfo;
+    return {
+      'ok': true,
+      'status': controller.status.name,
+      'statusMessage': controller.statusMessage,
+      'searchProgress': controller.searchProgress,
+      'lastPoll': controller.lastPoll?.toIso8601String(),
+      'configured': controller.isConfigured,
+      'device': c == null
+          ? null
+          : {
+              'host': c.host,
+              'rtspPort': c.rtspPort,
+              'name': info?.name,
+              'model': info?.model,
+              'firmware': info?.firmware,
+              'serial': info?.serial,
+              'isDoorbell': info?.isDoorbell,
+            },
+      'events': _events(),
+      'xprs': {
+        'enabled': settings.xprsEnabled,
+        'callsign': settings.xprsCallsign,
+        'scopeLocal': settings.xprsScopeLocal,
+      },
+      'captures': controller.captures.length,
+    };
+  }
+
+  Map<String, dynamic>? _events() {
+    final snap = controller.lastSnapshot;
+    if (snap == null) return null;
+    final out = <String, dynamic>{
+      'visitor': snap.visitor.active,
+      'motion': snap.motion.active,
+    };
+    for (final t in DoorbellTrigger.values) {
+      final key = t.aiKey;
+      if (key == null) continue;
+      final s = snap.aiFor(key);
+      if (s.supported) out['ai.$key'] = s.active;
+    }
+    return out;
+  }
+
+  void _json(HttpRequest req, Object body, {int status = 200}) {
+    req.response
+      ..statusCode = status
+      ..headers.contentType = ContentType.json
+      ..headers.add('Access-Control-Allow-Origin', '*')
+      ..write(const JsonEncoder.withIndent('  ').convert(body));
+    req.response.close();
+  }
+}

@@ -38,6 +38,9 @@ class DoorbellDiscovery {
   final int sweepConcurrency;
   final Duration connectTimeout;
 
+  /// Why the most recent verify() failed, for diagnostics.
+  String? lastError;
+
   /// Confirms [config] still points at the right doorbell.
   ///
   /// Returns the config with a refreshed identity, or null if nothing
@@ -46,20 +49,31 @@ class DoorbellDiscovery {
     final api = ReolinkApi(config);
     try {
       final info = await api.getDeviceInfo();
-      if (!_identityMatches(config, info, null)) return null;
       final mac = await api.getMac();
-      if (config.mac != null && mac != null && !_sameMac(config.mac!, mac)) {
-        return null;
-      }
+      if (!_identityMatches(config, info, mac)) return null;
       return config.copyWith(
+        // Serial is stored for display only; it is NOT stable on this
+        // doorbell (GetDevInfo reported two different serials for the same
+        // MAC), so identity is anchored on the MAC instead.
         serial: info.serial,
         name: info.name.isEmpty ? config.name : info.name,
         mac: mac ?? config.mac,
       );
-    } catch (_) {
+    } on ReolinkApiException catch (e) {
+      // The doorbell caps concurrent logins. If the pool is momentarily full
+      // the device is still there, so let the caller retry the same address
+      // rather than conclude it is gone and sweep the whole subnet.
+      if (e.maxSession) throw const _SessionBusy();
+      lastError = 'api ${e.rspCode}: ${e.detail}';
+      return null;
+    } catch (e) {
+      lastError = '$e';
       return null;
     } finally {
-      api.dispose();
+      // Always hand the session back. Leaking it here was exhausting the
+      // camera's small login pool within a couple of discovery cycles, after
+      // which every probe failed and the doorbell looked "not found".
+      await api.logout();
     }
   }
 
@@ -72,10 +86,21 @@ class DoorbellDiscovery {
     void Function(String message)? onLog,
   }) async {
     onLog?.call('Trying last known address ${config.host}');
-    final direct = await verify(config);
-    if (direct != null) {
-      onLog?.call('Doorbell still at ${direct.host}');
-      return direct;
+    // The camera's login pool can be momentarily full. Retry the known address
+    // a few times before deciding it has moved and sweeping the whole subnet —
+    // a sweep would only take more sessions and make the exhaustion worse.
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try {
+        final direct = await verify(config);
+        if (direct != null) {
+          onLog?.call('Doorbell still at ${direct.host}');
+          return direct;
+        }
+        break; // Reachable but not the doorbell: fall through to the sweep.
+      } on _SessionBusy {
+        onLog?.call('Doorbell busy (login pool full), retrying ${config.host}');
+        await Future<void>.delayed(const Duration(seconds: 3));
+      }
     }
 
     final subnets = await localSubnets();
@@ -123,10 +148,17 @@ class DoorbellDiscovery {
 
     for (final host in hits) {
       onLog?.call('Reolink-shaped device at $host, checking identity');
-      final candidate = await verify(config.copyWith(host: host));
-      if (candidate != null) {
-        onLog?.call('Doorbell found at $host');
-        return candidate;
+      try {
+        final candidate = await verify(config.copyWith(host: host));
+        if (candidate != null) {
+          onLog?.call('Doorbell found at $host');
+          return candidate;
+        }
+      } on _SessionBusy {
+        // Answered the Reolink fingerprint but its login pool is full. It is
+        // almost certainly the doorbell; adopt it and let the poller retry.
+        onLog?.call('Doorbell at $host, login pool full — adopting it');
+        return config.copyWith(host: host);
       }
     }
     return null;
@@ -183,11 +215,21 @@ class DoorbellDiscovery {
     }
   }
 
+  /// Decides whether the device at this address is the doorbell we know.
+  ///
+  /// The MAC is the identity anchor: it is stable, whereas GetDevInfo's serial
+  /// is not (the same physical doorbell has reported different serials across
+  /// reboots on this firmware). If we have a stored MAC, it must match. With no
+  /// stored MAC — first run — any Reolink doorbell is adopted.
   bool _identityMatches(DeviceConfig config, DeviceInfo info, String? mac) {
-    if (config.serial != null && config.serial!.isNotEmpty) {
-      return config.serial == info.serial;
+    final known = config.mac;
+    if (known != null && known.isNotEmpty) {
+      // Trust the MAC when we can read it; if the device would not give us one,
+      // fall back to it still looking like our kind of device.
+      if (mac != null && mac.isNotEmpty) return _sameMac(known, mac);
+      return info.isDoorbell || info.model.toLowerCase().contains('reolink');
     }
-    // First run: no stored serial yet, so accept any Reolink doorbell.
+    // First run: no stored MAC yet, so accept any Reolink doorbell.
     return info.isDoorbell || info.model.toLowerCase().contains('reolink');
   }
 
@@ -218,4 +260,11 @@ class DoorbellDiscovery {
     }
     return prefixes.toList();
   }
+}
+
+/// Thrown by [DoorbellDiscovery.verify] when the camera answered but its
+/// concurrent-login pool was full. Distinguishes "busy, try again" from
+/// "reachable but not our doorbell".
+class _SessionBusy implements Exception {
+  const _SessionBusy();
 }

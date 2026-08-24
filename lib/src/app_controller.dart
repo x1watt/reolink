@@ -102,7 +102,11 @@ class AppController extends ChangeNotifier {
     );
     if (located == null) {
       _status = PollerStatus.error;
-      _statusMessage = 'Doorbell not found on the LAN';
+      final why = _discovery.lastError;
+      _statusMessage = why == null
+          ? 'Doorbell not found on the LAN'
+          : 'Doorbell not confirmed: $why';
+      if (why != null) _addLog('Identity check failed: $why');
       notifyListeners();
       return;
     }

@@ -18,6 +18,11 @@ class ReolinkApiException implements Exception {
 
   bool get needsLogin => rspCode == -6;
 
+  /// The camera's concurrent-login pool is full (`max session`). The device is
+  /// there and answering — we simply could not get a token right now. This is
+  /// emphatically not "wrong device".
+  bool get maxSession => rspCode == -5;
+
   @override
   String toString() => 'ReolinkApiException($command, $rspCode: $detail)';
 }
