@@ -1,4 +1,4 @@
-package com.maxbrito.reolink_doorbell
+package com.maxbrito.reolinkside
 
 import io.flutter.embedding.android.FlutterActivity
 

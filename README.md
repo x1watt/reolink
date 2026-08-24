@@ -1,4 +1,4 @@
-# Reolink doorbell — LAN only
+# reolinkside — LAN Reolink doorbell viewer
 
 A Flutter app that watches a Reolink video doorbell over the local network and,
 the moment someone presses the button, raises a notification and puts the live

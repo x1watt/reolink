@@ -59,7 +59,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         // Keep the picture close to real time; a door conversation is useless
         // several seconds late.
         bufferSize: 4 * 1024 * 1024,
-        title: 'Reolink doorbell',
+        title: 'reolinkside',
       ),
     );
     _video = VideoController(_player);

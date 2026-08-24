@@ -220,7 +220,7 @@ class DoorbellDiscovery {
   /// The MAC is the identity anchor: it is stable, whereas GetDevInfo's serial
   /// is not (the same physical doorbell has reported different serials across
   /// reboots on this firmware). If we have a stored MAC, it must match. With no
-  /// stored MAC — first run — any Reolink doorbell is adopted.
+  /// stored MAC — first run — any reolinkside is adopted.
   bool _identityMatches(DeviceConfig config, DeviceInfo info, String? mac) {
     final known = config.mac;
     if (known != null && known.isNotEmpty) {
@@ -229,7 +229,7 @@ class DoorbellDiscovery {
       if (mac != null && mac.isNotEmpty) return _sameMac(known, mac);
       return info.isDoorbell || info.model.toLowerCase().contains('reolink');
     }
-    // First run: no stored MAC yet, so accept any Reolink doorbell.
+    // First run: no stored MAC yet, so accept any reolinkside.
     return info.isDoorbell || info.model.toLowerCase().contains('reolink');
   }
 

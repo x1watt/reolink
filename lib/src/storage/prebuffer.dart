@@ -32,7 +32,7 @@ class PreBuffer {
     final cached = _dir;
     if (cached != null) return cached;
     final tmp = await getTemporaryDirectory();
-    final dir = Directory('${tmp.path}/reolink_buffer');
+    final dir = Directory('${tmp.path}/reolinkside_buffer');
     await dir.create(recursive: true);
     return _dir = dir;
   }

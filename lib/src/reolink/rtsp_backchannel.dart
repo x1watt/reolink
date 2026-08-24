@@ -291,7 +291,7 @@ class RtspBackchannel {
     final buffer = StringBuffer()
       ..write('$method $url RTSP/1.0\r\n')
       ..write('CSeq: ${_cseq++}\r\n')
-      ..write('User-Agent: reolink_doorbell\r\n');
+      ..write('User-Agent: reolinkside\r\n');
     if (_session != null) buffer.write('Session: $_session\r\n');
     final auth = _authorizationFor(method, url);
     if (auth != null) buffer.write('Authorization: $auth\r\n');

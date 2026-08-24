@@ -35,7 +35,7 @@ Future<void> main(List<String> args) async {
       const WindowOptions(
         size: Size(1000, 720),
         minimumSize: Size(560, 480),
-        title: 'Reolink doorbell',
+        title: 'reolinkside',
       ),
       () async {
         if (!startMinimized) await windowManager.show();
@@ -219,9 +219,9 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
     await _extractTrayIcons();
     try {
       await _systemTray.initSystemTray(
-        title: 'Reolink doorbell',
+        title: 'reolinkside',
         iconPath: _trayIconPaths['tray.png'] ?? 'assets/tray/tray.png',
-        toolTip: 'Reolink doorbell',
+        toolTip: 'reolinkside',
       );
       await _rebuildTrayMenu();
       // On GNOME the shell consumes tray clicks into the menu and never
@@ -281,7 +281,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
     if (unread == _trayUnread) return;
     _trayUnread = unread;
     final tip = unread <= 0
-        ? 'Reolink doorbell'
+        ? 'reolinkside'
         : '$unread missed ${unread == 1 ? 'alert' : 'alerts'} at the door';
     () async {
       try {
@@ -395,7 +395,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Reolink doorbell',
+      title: 'reolinkside',
       navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
       theme: _blackTheme,

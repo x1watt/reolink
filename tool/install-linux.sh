@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-APP_ID="reolink-doorbell"
+APP_ID="reolinkside"
 PREFIX="${HOME}/.local"
 INSTALL_DIR="${PREFIX}/opt/${APP_ID}"
 BIN_LINK="${PREFIX}/bin/${APP_ID}"
@@ -42,7 +42,7 @@ echo "Installing to ${INSTALL_DIR}"
 rm -rf "${INSTALL_DIR}"
 mkdir -p "${INSTALL_DIR}" "${PREFIX}/bin" "${DESKTOP_DIR}"
 cp -a "${BUNDLE}/." "${INSTALL_DIR}/"
-ln -sfn "${INSTALL_DIR}/reolink_doorbell" "${BIN_LINK}"
+ln -sfn "${INSTALL_DIR}/reolinkside" "${BIN_LINK}"
 
 ICON_LINE=""
 if [[ -f "${REPO_DIR}/assets/icon.png" ]]; then
@@ -55,9 +55,9 @@ write_desktop() {
   cat > "${path}" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Reolink doorbell
-Comment=Watch the front door over the LAN and pop up when the bell rings
-Exec=${INSTALL_DIR}/reolink_doorbell${extra_exec}
+Name=reolinkside
+Comment=reolinkside — watch the front door over the LAN
+Exec=${INSTALL_DIR}/reolinkside${extra_exec}
 Path=${INSTALL_DIR}
 Terminal=false
 Categories=AudioVideo;Video;Utility;

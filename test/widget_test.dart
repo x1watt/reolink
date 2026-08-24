@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reolink_doorbell/src/reolink/detection_zone.dart';
-import 'package:reolink_doorbell/src/xprs/xprs_wire.dart';
-import 'package:reolink_doorbell/src/reolink/reolink_api.dart';
-import 'package:reolink_doorbell/src/reolink/ulaw.dart';
+import 'package:reolinkside/src/reolink/detection_zone.dart';
+import 'package:reolinkside/src/xprs/xprs_wire.dart';
+import 'package:reolinkside/src/reolink/reolink_api.dart';
+import 'package:reolinkside/src/reolink/ulaw.dart';
 
 void main() {
   group('Ulaw', () {

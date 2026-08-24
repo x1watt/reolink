@@ -31,7 +31,7 @@ class HomeScreen extends StatelessWidget {
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              info?.name.isNotEmpty == true ? info!.name : 'Reolink doorbell',
+              info?.name.isNotEmpty == true ? info!.name : 'reolinkside',
             ),
             actions: [
               IconButton(

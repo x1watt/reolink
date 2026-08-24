@@ -12,8 +12,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:reolink_doorbell/src/config/device_config.dart';
-import 'package:reolink_doorbell/src/reolink/rtsp_backchannel.dart';
+import 'package:reolinkside/src/config/device_config.dart';
+import 'package:reolinkside/src/reolink/rtsp_backchannel.dart';
 
 const frameSamples = 160; // 20 ms at 8 kHz
 const frameBytes = frameSamples * 2;
