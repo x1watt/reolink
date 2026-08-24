@@ -106,6 +106,10 @@ class DebugServer {
               .toList(),
         });
 
+      case 'POST /seen':
+        controller.markSeen();
+        return _json(req, {'ok': true, 'did': 'markSeen'});
+
       case 'POST /ring':
         await controller.simulateRing();
         return _json(req, {'ok': true, 'did': 'simulateRing'});
@@ -141,6 +145,7 @@ class DebugServer {
             'GET /events',
             'GET /captures',
             'POST /ring',
+            'POST /seen',
             'POST /xprs/test',
             'POST /reconnect',
             'POST /live/open',
@@ -178,6 +183,7 @@ class DebugServer {
         'scopeLocal': settings.xprsScopeLocal,
       },
       'captures': controller.captures.length,
+      'unread': controller.unread,
     };
   }
 

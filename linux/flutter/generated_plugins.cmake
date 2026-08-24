@@ -7,6 +7,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   media_kit_video
   record_linux
   screen_retriever_linux
+  tray_manager
   window_manager
 )
 

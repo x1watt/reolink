@@ -50,6 +50,11 @@ class AppController extends ChangeNotifier {
   double _searchProgress = 0;
   final Map<DoorbellTrigger, DateTime> _lastFired = {};
 
+  /// Notifications raised while the window was not in front of the user. Shown
+  /// as a badge on the system-tray icon; cleared when the window is brought up.
+  int _unread = 0;
+  DoorbellTrigger? _lastUnreadTrigger;
+
   /// Raised when a trigger should bring the live view to the front.
   final _openLiveView = StreamController<DoorbellEvent>.broadcast();
   Stream<DoorbellEvent> get openLiveView => _openLiveView.stream;
@@ -64,6 +69,9 @@ class AppController extends ChangeNotifier {
   List<LogLine> get log => List.unmodifiable(_log.reversed);
   List<Capture> get captures => List.unmodifiable(_captures.reversed);
   bool get isConfigured => _config != null;
+
+  int get unread => _unread;
+  DoorbellTrigger? get lastUnreadTrigger => _lastUnreadTrigger;
 
   /// The live API client, for screens that talk to the camera directly.
   ReolinkApi? get api => _api;
@@ -194,6 +202,10 @@ class AppController extends ChangeNotifier {
       urgent: isRing,
     );
 
+    _unread++;
+    _lastUnreadTrigger = event.trigger;
+    notifyListeners();
+
     if (settings.ringAction == RingAction.popup) {
       _openLiveView.add(event);
     }
@@ -288,6 +300,14 @@ class AppController extends ChangeNotifier {
   static String _formatTime(DateTime at) {
     String two(int v) => v.toString().padLeft(2, '0');
     return '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+  }
+
+  /// Clears the unread badge; called when the window comes to the front.
+  void markSeen() {
+    if (_unread == 0) return;
+    _unread = 0;
+    _lastUnreadTrigger = null;
+    notifyListeners();
   }
 
   /// Manual test path used by the "Test ring" button.

@@ -44,6 +44,7 @@ dependencies:
   shared_preferences: ^2.5.5
   crypto: ^3.0.7
   http: ^1.6.0
+  tray_manager: ^0.5.3
 
 dev_dependencies:
   flutter_test:
@@ -69,6 +70,7 @@ flutter:
 
   assets:
     - assets/chime.wav
+    - assets/tray/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

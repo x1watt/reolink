@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'src/app_controller.dart';
@@ -91,7 +92,8 @@ class DoorbellApp extends StatefulWidget {
   State<DoorbellApp> createState() => _DoorbellAppState();
 }
 
-class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
+class _DoorbellAppState extends State<DoorbellApp>
+    with WindowListener, TrayListener {
   final _navigator = GlobalKey<NavigatorState>();
   late final Notifier _notifier;
   late final AppController _controller;
@@ -118,6 +120,10 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
     }
     unawaited(_controller.start());
     _maybeStartDebugServer();
+    _controller.addListener(_refreshTray);
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      unawaited(_initTray());
+    }
     if (widget.startMinimized) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _goToBackground());
     }
@@ -143,17 +149,111 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   @override
   void dispose() {
     _debug?.stop();
+    _controller.removeListener(_refreshTray);
+    trayManager.removeListener(this);
+    unawaited(trayManager.destroy());
     windowManager.removeListener(this);
     _openSub?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
+  // ---- system tray -------------------------------------------------------
+
+  int _trayUnread = -1; // forces the first refresh to run
+
+  Future<void> _initTray() async {
+    trayManager.addListener(this);
+    try {
+      await trayManager.setIcon('assets/tray/tray.png');
+      await trayManager.setToolTip('Reolink doorbell');
+      await _buildTrayMenu();
+    } catch (_) {
+      // No system tray available (e.g. a bare session): the app still runs.
+    }
+  }
+
+  Future<void> _buildTrayMenu() async {
+    await trayManager.setContextMenu(
+      Menu(
+        items: [
+          MenuItem(key: 'open', label: 'Open Reolink doorbell'),
+          MenuItem(key: 'ring', label: 'Test ring'),
+          MenuItem.separator(),
+          MenuItem(key: 'quit', label: 'Quit'),
+        ],
+      ),
+    );
+  }
+
+  /// Reflects the unread count on the tray icon and tooltip.
+  void _refreshTray() {
+    final unread = _controller.unread;
+    if (unread == _trayUnread) return;
+    _trayUnread = unread;
+    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
+    final icon = unread <= 0
+        ? 'assets/tray/tray.png'
+        : unread > 9
+        ? 'assets/tray/tray_9plus.png'
+        : 'assets/tray/tray_$unread.png';
+    final tip = unread <= 0
+        ? 'Reolink doorbell'
+        : '$unread missed ${unread == 1 ? 'alert' : 'alerts'} at the door';
+    () async {
+      try {
+        await trayManager.setIcon(icon);
+        await trayManager.setToolTip(tip);
+      } catch (_) {}
+    }();
+  }
+
   @override
-  void onWindowClose() async {
+  void onTrayIconMouseDown() => _showFromTray();
+
+  @override
+  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
+
+  @override
+  void onTrayMenuItemClick(MenuItem item) {
+    switch (item.key) {
+      case 'open':
+        _showFromTray();
+      case 'ring':
+        unawaited(_controller.simulateRing());
+      case 'quit':
+        unawaited(_quit());
+    }
+  }
+
+  /// Brings the window up from the tray and clears the unread badge.
+  Future<void> _showFromTray() async {
+    await _raiseWindow();
+    _controller.markSeen();
+  }
+
+  bool _quitting = false;
+
+  Future<void> _quit() async {
+    _quitting = true;
     await _controller.shutdown();
+    await trayManager.destroy();
     await windowManager.destroy();
   }
+
+  @override
+  void onWindowClose() async {
+    if (_quitting) return;
+    // Closing the window hides it to the tray so the doorbell keeps being
+    // watched; the tray's Quit item is the way to actually exit.
+    await windowManager.hide();
+  }
+
+  @override
+  void onWindowFocus() => _controller.markSeen();
+
+  @override
+  void onWindowRestore() => _controller.markSeen();
 
   Future<void> _openLive({String? headline}) async {
     final config = _controller.config;
