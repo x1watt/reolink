@@ -103,6 +103,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: Text(_saving ? 'Connecting…' : 'Save and connect'),
             ),
 
+            _section('Do not disturb'),
+            AnimatedBuilder(
+              animation: widget.controller,
+              builder: (context, _) {
+                final muted = widget.controller.isMuted;
+                final left = widget.controller.muteRemaining;
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: muted,
+                  onChanged: (on) => on
+                      ? widget.controller.muteFor(Settings.defaultMute)
+                      : widget.controller.unmute(),
+                  title: const Text('Mute the doorbell'),
+                  subtitle: Text(
+                    muted && left != null
+                        ? 'Muted — ${AppController.fmtShort(left)} left, then it '
+                              'unmutes automatically'
+                        : 'Silences notifications, chime and popups for 6 hours. '
+                              'Events are still recorded.',
+                  ),
+                );
+              },
+            ),
+
             _section('When something is detected'),
             RadioGroup<RingAction>(
               groupValue: s.ringAction,

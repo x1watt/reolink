@@ -119,6 +119,38 @@ class Settings extends ChangeNotifier {
   Duration get cooldown => Duration(seconds: _get<int>('cooldownSeconds', 15));
   Future<void> setCooldownSeconds(int v) => _set('cooldownSeconds', v);
 
+  // ---- mute -------------------------------------------------------------
+
+  /// Default mute span when the user picks "mute" without a duration.
+  static const Duration defaultMute = Duration(hours: 6);
+
+  /// When set and in the future, alerts do not disturb: no OS notification, no
+  /// chime, no window popup, no XPRS broadcast. Everything is still recorded
+  /// (snapshot, clip, log, unread badge) so nothing is missed.
+  DateTime? get muteUntil {
+    final v = _values['muteUntil'];
+    if (v is! String) return null;
+    return DateTime.tryParse(v);
+  }
+
+  bool get isMuted {
+    final until = muteUntil;
+    return until != null && until.isAfter(DateTime.now());
+  }
+
+  /// Time left on the current mute, or null if not muted.
+  Duration? get muteRemaining {
+    final until = muteUntil;
+    if (until == null) return null;
+    final left = until.difference(DateTime.now());
+    return left.isNegative ? null : left;
+  }
+
+  Future<void> muteFor(Duration d) =>
+      _set('muteUntil', DateTime.now().add(d).toIso8601String());
+
+  Future<void> unmute() => _set('muteUntil', null);
+
   // ---- XPRS LAN bridge --------------------------------------------------
 
   /// When on, a doorbell press is broadcast as an XPRS message on the LAN so

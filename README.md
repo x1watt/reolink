@@ -65,9 +65,18 @@ The autostart entry launches with `--start-minimized`, so it polls from login
 without putting a window in front of you, and raises itself on a trigger.
 
 It lives in the **system tray**: closing the window hides it there (the
-doorbell keeps being watched), clicking the tray icon or its "Open" item brings
-it back, and the icon shows a red badge with the number of alerts you missed
-while away — cleared when you bring the window up. Quit from the tray menu.
+doorbell keeps being watched), and the icon shows a red badge with the number
+of alerts you missed while away — cleared when you bring the window up.
+
+Clicking the tray icon opens a menu: **Open live view** (the doorbell screen),
+**Open window**, **Mute for 6 hours** / **Unmute**, **Test ring**, **Quit**.
+Muting silences notifications, chime and popups for six hours (events are still
+recorded and badged), then unmutes automatically.
+
+Note on GNOME: its shell shows the tray menu on *both* left- and right-click and
+never delivers a plain single-click to apps, so "Open live view" is the menu's
+top item rather than a one-click action. On KDE and most other desktops a
+left-click activates directly.
 
 ## Running from source
 

@@ -49,6 +49,7 @@ class AppController extends ChangeNotifier {
   EventSnapshot? _lastSnapshot;
   double _searchProgress = 0;
   final Map<DoorbellTrigger, DateTime> _lastFired = {};
+  bool _wasMuted = false;
 
   /// Notifications raised while the window was not in front of the user. Shown
   /// as a badge on the system-tray icon; cleared when the window is brought up.
@@ -76,6 +77,9 @@ class AppController extends ChangeNotifier {
   /// The live API client, for screens that talk to the camera directly.
   ReolinkApi? get api => _api;
 
+  /// Public log hook for UI-layer diagnostics (e.g. tray events).
+  void logDebug(String text) => _addLog(text);
+
   void _addLog(String text) {
     _log.add(LogLine(DateTime.now(), text));
     if (_log.length > 300) _log.removeRange(0, _log.length - 300);
@@ -92,8 +96,18 @@ class AppController extends ChangeNotifier {
     await connect(loaded);
   }
 
+  Timer? _muteTicker;
+
   Future<void> connect(DeviceConfig config) async {
     await _teardown();
+    // Flip mute state and refresh the tray/menu around expiry.
+    _muteTicker ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_wasMuted != settings.isMuted) {
+        _wasMuted = settings.isMuted;
+        if (!_wasMuted) _addLog('Doorbell unmuted');
+        notifyListeners();
+      }
+    });
     _config = config;
     _store = CaptureStore(directoryOverride: settings.captureDir);
     _status = PollerStatus.searching;
@@ -184,12 +198,24 @@ class AppController extends ChangeNotifier {
     _lastFired[event.trigger] = event.at;
 
     final isRing = event.trigger == DoorbellTrigger.visitor;
-    _addLog('${event.trigger.label} triggered');
+    final muted = settings.isMuted;
+    _addLog('${event.trigger.label} triggered${muted ? ' (muted)' : ''}');
 
+    // Recording happens whether or not we are muted, so nothing is missed.
     String? snapshotPath;
     if (settings.saveSnapshot) {
       snapshotPath = await _captureSnapshot(event);
     }
+    if (settings.saveClip) unawaited(_recordClip(event));
+
+    // The unread badge is a passive tally, not a disturbance, so it counts
+    // even while muted — that is exactly "what I missed".
+    _unread++;
+    _lastUnreadTrigger = event.trigger;
+    notifyListeners();
+
+    // Everything below disturbs the user, so mute skips it.
+    if (muted) return;
 
     if (settings.playChime && isRing) unawaited(notifier.playChime());
 
@@ -202,17 +228,11 @@ class AppController extends ChangeNotifier {
       urgent: isRing,
     );
 
-    _unread++;
-    _lastUnreadTrigger = event.trigger;
-    notifyListeners();
-
     if (settings.ringAction == RingAction.popup) {
       _openLiveView.add(event);
     }
 
     if (settings.xprsForwards(event.trigger)) unawaited(_forwardToXprs(event));
-
-    if (settings.saveClip) unawaited(_recordClip(event));
   }
 
   /// Broadcasts a doorbell event to every XPRS station on the LAN.
@@ -302,6 +322,31 @@ class AppController extends ChangeNotifier {
     return '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
   }
 
+  bool get isMuted => settings.isMuted;
+  Duration? get muteRemaining => settings.muteRemaining;
+
+  Future<void> muteFor(Duration d) async {
+    await settings.muteFor(d);
+    _wasMuted = true;
+    _addLog('Doorbell muted for ${_fmtDuration(d)}');
+    notifyListeners();
+  }
+
+  Future<void> unmute() async {
+    await settings.unmute();
+    _wasMuted = false;
+    _addLog('Doorbell unmuted');
+    notifyListeners();
+  }
+
+  static String fmtShort(Duration d) => _fmtDuration(d);
+
+  static String _fmtDuration(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60;
+    if (h > 0) return m > 0 ? '${h}h ${m}m' : '${h}h';
+    return '${m}m';
+  }
+
   /// Clears the unread badge; called when the window comes to the front.
   void markSeen() {
     if (_unread == 0) return;
@@ -315,6 +360,8 @@ class AppController extends ChangeNotifier {
       _handleEvent(DoorbellEvent(DoorbellTrigger.visitor, DateTime.now()));
 
   Future<void> _teardown() async {
+    _muteTicker?.cancel();
+    _muteTicker = null;
     await _poller?.dispose();
     _poller = null;
     final api = _api;

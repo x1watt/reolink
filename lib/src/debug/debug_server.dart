@@ -106,6 +106,15 @@ class DebugServer {
               .toList(),
         });
 
+      case 'POST /mute':
+        final hours = int.tryParse(req.uri.queryParameters['hours'] ?? '') ?? 6;
+        await controller.muteFor(Duration(hours: hours));
+        return _json(req, {'ok': true, 'did': 'mute ${hours}h'});
+
+      case 'POST /unmute':
+        await controller.unmute();
+        return _json(req, {'ok': true, 'did': 'unmute'});
+
       case 'POST /seen':
         controller.markSeen();
         return _json(req, {'ok': true, 'did': 'markSeen'});
@@ -146,6 +155,8 @@ class DebugServer {
             'GET /captures',
             'POST /ring',
             'POST /seen',
+            'POST /mute?hours=6',
+            'POST /unmute',
             'POST /xprs/test',
             'POST /reconnect',
             'POST /live/open',
@@ -184,6 +195,8 @@ class DebugServer {
       },
       'captures': controller.captures.length,
       'unread': controller.unread,
+      'muted': controller.isMuted,
+      'muteRemainingSec': controller.muteRemaining?.inSeconds,
     };
   }
 

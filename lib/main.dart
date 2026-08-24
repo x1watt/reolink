@@ -166,7 +166,51 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   final SystemTray _systemTray = SystemTray();
   final Map<String, String> _trayIconPaths = {}; // asset -> extracted abs path
   int _trayUnread = -1; // forces the first refresh to run
+  bool _trayMuted = false;
   bool _trayReady = false;
+
+  Future<void> _rebuildTrayMenu() async {
+    final muted = _controller.isMuted;
+    _trayMuted = muted;
+    final remaining = _controller.muteRemaining;
+    final menu = Menu();
+    await menu.buildFrom([
+      MenuItemLabel(
+        label: 'Open live view',
+        onClicked: (_) => unawaited(_openLiveFromTray()),
+      ),
+      MenuItemLabel(
+        label: 'Open window',
+        onClicked: (_) => unawaited(_showFromTray()),
+      ),
+      MenuSeparator(),
+      if (muted)
+        MenuItemLabel(
+          label:
+              'Unmute'
+              '${remaining != null ? ' (${AppController.fmtShort(remaining)} left)' : ''}',
+          onClicked: (_) => unawaited(_controller.unmute()),
+        )
+      else
+        MenuItemLabel(
+          label: 'Mute for 6 hours',
+          onClicked: (_) =>
+              unawaited(_controller.muteFor(Settings.defaultMute)),
+        ),
+      MenuItemLabel(
+        label: 'Test ring',
+        onClicked: (_) => unawaited(_controller.simulateRing()),
+      ),
+      MenuSeparator(),
+      MenuItemLabel(label: 'Quit', onClicked: (_) => unawaited(_quit())),
+    ]);
+    await _systemTray.setContextMenu(menu);
+  }
+
+  Future<void> _openLiveFromTray() async {
+    _controller.markSeen();
+    await _openLive();
+  }
 
   Future<void> _initTray() async {
     // appindicator needs real files on disk, not bundled-asset URIs, so the
@@ -178,23 +222,9 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
         iconPath: _trayIconPaths['tray.png'] ?? 'assets/tray/tray.png',
         toolTip: 'Reolink doorbell',
       );
-      final menu = Menu();
-      await menu.buildFrom([
-        MenuItemLabel(
-          label: 'Open Reolink doorbell',
-          onClicked: (_) => _showFromTray(),
-        ),
-        MenuItemLabel(
-          label: 'Test ring',
-          onClicked: (_) => unawaited(_controller.simulateRing()),
-        ),
-        MenuSeparator(),
-        MenuItemLabel(label: 'Quit', onClicked: (_) => unawaited(_quit())),
-      ]);
-      await _systemTray.setContextMenu(menu);
-      // Left click opens the window; right click shows the menu. On desktops
-      // where the shell forces the menu on any click, the menu's first item
-      // ("Open") is the same action.
+      await _rebuildTrayMenu();
+      // On GNOME the shell consumes tray clicks into the menu and never
+      // delivers these events; they are here for desktops (KDE, etc.) that do.
       _systemTray.registerSystemTrayEventHandler((eventName) {
         if (eventName == kSystemTrayEventClick ||
             eventName == kSystemTrayEventDoubleClick) {
@@ -245,6 +275,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   /// Reflects the unread count on the tray icon and tooltip.
   void _refreshTray() {
     if (!_trayReady) return;
+    if (_controller.isMuted != _trayMuted) unawaited(_rebuildTrayMenu());
     final unread = _controller.unread;
     if (unread == _trayUnread) return;
     _trayUnread = unread;
