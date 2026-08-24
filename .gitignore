@@ -15,3 +15,6 @@ credentials.json
 config.local.json
 *.env
 .env*
+
+# Decompressed firmware (large; reproduce with tool/fw_unpack.sh)
+cameras/D340W/firmware/unpacked/

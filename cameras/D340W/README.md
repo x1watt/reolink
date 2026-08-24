@@ -23,12 +23,12 @@ Derived from the firmware `.pak` (strings, filename) and the live API.
 
 | Component | Value | Evidence |
 |-----------|-------|----------|
-| SoC | SigmaStar SSC33x, "Infinity6" class (ARM) | pak strings `B3SSC3C22`, `i6`, board `DB_566128M5MP_W` |
-| CPU | ARMv7 (Cortex-A7 class) | pak kernel banner `... preempt mod_unload ARMv7` |
+| SoC | **Novatek NT98566** (internal NA51055) | kernel drivers `spi-na51055.ko`, `mmc_na51055`; init prefixed `Nvt`; board `DB_566128M5MP_W` (566=NT98566) |
+| CPU | ARM Cortex-A9, ARMv7 EABI5 hard-float | busybox ELF `Version5 EABI, hard-float`, interp `ld-linux-armhf.so.3`; kernel Linux 4.19.91 |
 | NPU | On-chip CNN accelerator (drives person/vehicle/animal AI) | pak strings `[ai][kdrv][cnn]`, `arm_ai_snap`, `ai_alarm_human` |
 | Kernel | Linux 4.19.91 (preempt) | pak strings |
 | Bootloader | U-Boot | pak strings `UBOOT_SDRAM_BASE`, `u-boot` |
-| Image sensor | OmniVision **OV05A10**, 5 MP | official firmware filename `...OV05A10.5MP...` |
+| Image sensor | OmniVision **OS05A10**, 5 MP | init `nvt_sen_os05a10`; firmware filename says `OV05A10` |
 | Wi-Fi | Realtek **RTL8812CU / RTL88x2CU** (dual-band 2.4/5 GHz USB) | pak driver `rtl88x2CU_WiFi_linux_v5.12.1 ...`, filename `WIFI8812` |
 | Storage | 1× microSD slot (`diskNum: 1`) | `GetDevInfo` |
 | Audio | 1 mic + 1 speaker, two-way | `GetEnc audio:1`, RTSP backchannel |
