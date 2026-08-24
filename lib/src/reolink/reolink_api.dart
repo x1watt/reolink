@@ -130,6 +130,25 @@ class ReolinkApi {
     _tokenExpiry = null;
   }
 
+  /// Releases the session on the camera.
+  ///
+  /// The doorbell allows only a handful of concurrent logins and answers
+  /// `max session` (-5) once they are used up, locking out the Reolink app
+  /// too until the leases expire. Every token we take must be given back.
+  Future<void> logout() async {
+    final token = _token;
+    _token = null;
+    _tokenExpiry = null;
+    if (token == null) return;
+    try {
+      await _postRaw('cmd=Logout&token=$token', [
+        {'cmd': 'Logout', 'action': 0, 'param': <String, dynamic>{}},
+      ], timeout: const Duration(seconds: 4));
+    } catch (_) {
+      // Best effort. The lease expires on its own if this does not land.
+    }
+  }
+
   Future<String> _ensureToken() {
     if (isAuthenticated) return Future.value(_token!);
     return _pendingLogin ??= _login().whenComplete(() => _pendingLogin = null);

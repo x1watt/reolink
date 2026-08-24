@@ -96,3 +96,58 @@ proprietary Baichuan protocol on port 9000.
   3702 multicast probe, even with ONVIF enabled. Use last-known-IP first,
   then a subnet sweep of port 9000/80 confirmed by an unauthenticated
   `GetDevInfo` returning `rspCode -6`.
+
+## 7. Detection zones
+
+Both detectors take an 80x60 grid, one character per cell, row-major, '1'
+watched and '0' ignored.
+
+    GetMdAlarm / SetMdAlarm    MdAlarm.scope.table   motion
+    GetAiAlarm / SetAiAlarm    AiAlarm.scope.area    per AI type (people, ...)
+
+Two firmware quirks, both found by probing:
+
+- `SetMdAlarm` answers `param error` (-4) if `newSens` is echoed back, even
+  though `GetMdAlarm` returns it. Send `sens` and `useNewSens` without it.
+- `scope` must carry `cols` and `rows`; a bare `table` is rejected.
+
+`GetAlarm` is not supported at all on this firmware (`-9`).
+
+`AiAlarm` also carries **`stay_time`**: seconds a target must remain in the
+zone before the camera raises the alarm. This is the camera's own dwell
+filter, and it separates someone waiting at the door from someone walking
+past without any work on our side.
+
+## 8. Session limit
+
+The camera allows only a few concurrent logins. Once they are used up every
+`Login` answers:
+
+    {"cmd":"Login","code":1,"error":{"detail":"max session","rspCode":-5}}
+
+and the Reolink phone app is locked out too until the leases expire. There is
+no way to list or force-expire sessions, so a leaked token is unusable for the
+rest of its lease.
+
+Consequences, both implemented:
+
+- `ReolinkApi.logout()` hands the token back, and is called when the poller is
+  torn down, when the app reconnects to a new address, and on window close.
+- `tool/probe_camera.py` caches its token in `~/.cache/reolink-doorbell/`
+  (mode 600) and reuses it across runs. `--logout` releases it.
+
+If it happens anyway, recover with a token that is still alive:
+
+    python3 tool/probe_camera.py --logout <token>
+
+## 9. No object coordinates
+
+For direction detection, note what the camera does *not* offer. ONVIF
+`GetAnalyticsModules` reports one module, a `CellMotionEngine` with a 22x18
+cell layout and no object identity or bounding boxes. The metadata
+configuration has `Analytics=false`, so no metadata track is streamed, and the
+RTSP SDP carries only video and audio. `GetEvents` is booleans only.
+
+So "arriving" versus "leaving" cannot be read from the API as it stands. It
+needs either the ONVIF cell-motion metadata stream enabled and its centroid
+tracked over time, or local analysis of the substream.

@@ -253,9 +253,18 @@ class AppController extends ChangeNotifier {
   Future<void> _teardown() async {
     await _poller?.dispose();
     _poller = null;
-    _api?.dispose();
+    final api = _api;
     _api = null;
+    if (api != null) {
+      // Hand the session back before dropping the client, or reconnecting a
+      // few times exhausts the camera's login slots.
+      await api.logout();
+      api.dispose();
+    }
   }
+
+  /// Releases the camera session on a clean shutdown.
+  Future<void> shutdown() => _teardown();
 
   @override
   void dispose() {

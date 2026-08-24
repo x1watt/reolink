@@ -17,6 +17,8 @@ Built against a **Reolink Video Doorbell WiFi (D340W)**, firmware
 | Detect a person | Same reply, `ai.people.alarm_state` |
 | Video and door audio | RTSP `rtsp://<ip>:554/Preview_01_sub` (or `_main`), played by media_kit/libmpv over TCP |
 | Talk back | Our own RTSP client opens the ONVIF audio backchannel and streams G.711 µ-law RTP to `track3` |
+| Detection zone | 80x60 grid written to the camera with `SetMdAlarm` and `SetAiAlarm`, so filtered-out movement never reaches the app |
+| Dwell filter | `AiAlarm.stay_time`, the camera's own "must linger N seconds" filter |
 | Snapshot | `api.cgi cmd=Snap`, used for the notification thumbnail and the saved capture |
 | Clip | ffmpeg `-c copy` off the RTSP stream |
 
@@ -52,7 +54,16 @@ similar are also in `.gitignore` as a second line of defence. On Android, where
 there is no such directory, the values go to the platform's shared preferences
 instead, entered through the Settings screen.
 
-## Running
+## Installing and autostart
+
+    tool/install-linux.sh              # build, install to ~/.local, start at login
+    tool/install-linux.sh --no-auto    # install without autostart
+    tool/install-linux.sh --uninstall
+
+The autostart entry launches with `--start-minimized`, so it polls from login
+without putting a window in front of you, and raises itself on a trigger.
+
+## Running from source
 
     flutter run -d linux
 
@@ -66,6 +77,11 @@ for talk-back), and optionally `ffmpeg` for clip recording.
     python3 tool/watch_events.py 120     # print every event transition for 120 s
     dart run tool/talk_test.dart tone 3  # send a 3 s tone to the door speaker
     dart run tool/talk_test.dart mic 10  # send 10 s of microphone to the door
+    python3 tool/probe_camera.py --logout   # release the cached camera session
+
+The camera allows only a few concurrent logins and answers `max session` (-5)
+once they run out, which locks out the Reolink phone app too. Both the app and
+the tools hand their tokens back; see `doc/device-capabilities.md` section 8.
 
 ## Tests
 

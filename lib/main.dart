@@ -64,7 +64,7 @@ class DoorbellApp extends StatefulWidget {
   State<DoorbellApp> createState() => _DoorbellAppState();
 }
 
-class _DoorbellAppState extends State<DoorbellApp> {
+class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   final _navigator = GlobalKey<NavigatorState>();
   late final Notifier _notifier;
   late final AppController _controller;
@@ -83,6 +83,12 @@ class _DoorbellAppState extends State<DoorbellApp> {
     _openSub = _controller.openLiveView.listen((event) {
       _openLive(headline: '${event.trigger.label} at the door');
     });
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      // Intercept the close button so the camera session is handed back
+      // instead of being left dangling until its lease expires.
+      windowManager.addListener(this);
+      unawaited(windowManager.setPreventClose(true));
+    }
     unawaited(_controller.start());
     if (widget.startMinimized) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _goToBackground());
@@ -91,9 +97,16 @@ class _DoorbellAppState extends State<DoorbellApp> {
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
     _openSub?.cancel();
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void onWindowClose() async {
+    await _controller.shutdown();
+    await windowManager.destroy();
   }
 
   Future<void> _openLive({String? headline}) async {
