@@ -228,7 +228,9 @@ class AppController extends ChangeNotifier {
       urgent: isRing,
     );
 
-    if (settings.ringAction == RingAction.popup) {
+    // Only the doorbell button brings the app to the front. Motion and AI
+    // detections still notify and record, but must not interrupt with a popup.
+    if (settings.ringAction == RingAction.popup && isRing) {
       _openLiveView.add(event);
     }
 
@@ -358,6 +360,10 @@ class AppController extends ChangeNotifier {
   /// Manual test path used by the "Test ring" button.
   Future<void> simulateRing() =>
       _handleEvent(DoorbellEvent(DoorbellTrigger.visitor, DateTime.now()));
+
+  /// Fires an arbitrary trigger, for testing that only the button pops up.
+  Future<void> simulateTrigger(DoorbellTrigger t) =>
+      _handleEvent(DoorbellEvent(t, DateTime.now()));
 
   Future<void> _teardown() async {
     _muteTicker?.cancel();

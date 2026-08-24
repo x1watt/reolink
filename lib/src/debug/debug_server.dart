@@ -123,6 +123,15 @@ class DebugServer {
         await controller.simulateRing();
         return _json(req, {'ok': true, 'did': 'simulateRing'});
 
+      case 'POST /trigger':
+        final name = req.uri.queryParameters['type'] ?? 'motion';
+        final t = DoorbellTrigger.values.firstWhere(
+          (e) => e.name == name,
+          orElse: () => DoorbellTrigger.motion,
+        );
+        await controller.simulateTrigger(t);
+        return _json(req, {'ok': true, 'did': 'trigger ${t.name}'});
+
       case 'POST /xprs/test':
         final ok = await controller.sendXprsTest();
         return _json(req, {'ok': ok, 'did': 'xprs broadcast'});
@@ -154,6 +163,7 @@ class DebugServer {
             'GET /events',
             'GET /captures',
             'POST /ring',
+            'POST /trigger?type=motion|person|visitor',
             'POST /seen',
             'POST /mute?hours=6',
             'POST /unmute',
