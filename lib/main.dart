@@ -167,12 +167,21 @@ class _DoorbellAppState extends State<DoorbellApp>
 
   Future<void> _initTray() async {
     trayManager.addListener(this);
+    // Each call is isolated: on GNOME/ayatana setToolTip throws (the item has
+    // no ToolTip property), and it must not stop the icon or — the important
+    // one — the context menu from being set. An empty menu is why clicking the
+    // icon did nothing: GNOME shows the menu on click, so no items means no
+    // reaction.
+    await _tray(() => trayManager.setIcon('assets/tray/tray.png'));
+    await _buildTrayMenu();
+    await _tray(() => trayManager.setToolTip('Reolink doorbell'));
+  }
+
+  Future<void> _tray(Future<void> Function() op) async {
     try {
-      await trayManager.setIcon('assets/tray/tray.png');
-      await trayManager.setToolTip('Reolink doorbell');
-      await _buildTrayMenu();
+      await op();
     } catch (_) {
-      // No system tray available (e.g. a bare session): the app still runs.
+      // Unsupported on this desktop; keep going.
     }
   }
 
@@ -204,10 +213,8 @@ class _DoorbellAppState extends State<DoorbellApp>
         ? 'Reolink doorbell'
         : '$unread missed ${unread == 1 ? 'alert' : 'alerts'} at the door';
     () async {
-      try {
-        await trayManager.setIcon(icon);
-        await trayManager.setToolTip(tip);
-      } catch (_) {}
+      await _tray(() => trayManager.setIcon(icon));
+      await _tray(() => trayManager.setToolTip(tip));
     }();
   }
 
