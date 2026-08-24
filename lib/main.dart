@@ -99,6 +99,9 @@ class _DoorbellAppState extends State<DoorbellApp>
   late final AppController _controller;
   StreamSubscription<DoorbellEvent>? _openSub;
   bool _liveOpen = false;
+  // True while the app raises its own window (a ring popup, tray open), so the
+  // resulting focus event is not mistaken for the user acknowledging alerts.
+  bool _autoRaising = false;
 
   @override
   void initState() {
@@ -250,7 +253,10 @@ class _DoorbellAppState extends State<DoorbellApp>
   }
 
   @override
-  void onWindowFocus() => _controller.markSeen();
+  void onWindowFocus() {
+    if (_autoRaising) return; // our own raise, not the user looking
+    _controller.markSeen();
+  }
 
   @override
   void onWindowRestore() => _controller.markSeen();
@@ -297,12 +303,19 @@ class _DoorbellAppState extends State<DoorbellApp>
   /// notification this is the whole point, so it is deliberate, not polite.
   Future<void> _raiseWindow() async {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
+    _autoRaising = true;
     try {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
       await windowManager.focus();
     } catch (_) {
       // Window manager may refuse focus stealing; the notification still fired.
+    } finally {
+      // Clear the guard after the focus event has had time to arrive, so a
+      // later genuine focus still counts as the user acknowledging alerts.
+      Future<void>.delayed(const Duration(milliseconds: 1200), () {
+        _autoRaising = false;
+      });
     }
   }
 
