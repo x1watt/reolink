@@ -24,6 +24,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _host;
   late final TextEditingController _user;
   late final TextEditingController _pass;
+  late final TextEditingController _xprsCall;
   var _saving = false;
 
   @override
@@ -33,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _host = TextEditingController(text: c?.host ?? '');
     _user = TextEditingController(text: c?.username ?? 'admin');
     _pass = TextEditingController(text: c?.password ?? '');
+    _xprsCall = TextEditingController(text: widget.settings.xprsCallsign);
   }
 
   @override
@@ -40,6 +42,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _host.dispose();
     _user.dispose();
     _pass.dispose();
+    _xprsCall.dispose();
     super.dispose();
   }
 
@@ -161,6 +164,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
             ),
+
+            _section('XPRS LAN bridge'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: s.xprsEnabled,
+              onChanged: s.setXprsEnabled,
+              title: const Text('Announce a doorbell press on the LAN'),
+              subtitle: const Text(
+                'Broadcasts an XPRS message that every station on the network '
+                'receives. Button press only.',
+              ),
+            ),
+            if (s.xprsEnabled) ...[
+              TextField(
+                controller: _xprsCall,
+                decoration: const InputDecoration(
+                  labelText: 'Sender callsign',
+                  helperText: 'X4… marks an automated device',
+                ),
+                onSubmitted: s.setXprsCallsign,
+                onChanged: s.setXprsCallsign,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: s.xprsScopeLocal,
+                onChanged: s.setXprsScopeLocal,
+                title: const Text('LAN only (scope:local)'),
+                subtitle: const Text(
+                  'Keeps it off LoRa/Reticulum and in the Local room',
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await widget.controller.sendXprsTest();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? 'Test broadcast sent on the LAN'
+                              : 'Test broadcast failed',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.wifi_tethering),
+                  label: const Text('Send test broadcast'),
+                ),
+              ),
+            ],
 
             _section('Triggers'),
             for (final t in DoorbellTrigger.values)

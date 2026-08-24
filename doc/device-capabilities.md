@@ -151,3 +151,29 @@ RTSP SDP carries only video and audio. `GetEvents` is booleans only.
 So "arriving" versus "leaving" cannot be read from the API as it stands. It
 needs either the ONVIF cell-motion metadata stream enabled and its centroid
 tracked over time, or local analysis of the substream.
+
+## 10. XPRS LAN bridge (this app → XPRS mesh)
+
+Not a camera feature — a downstream integration. On a doorbell press the app
+broadcasts an XPRS message on the LAN so every XPRS station on the subnet
+hears it.
+
+- **Reolink firmware is not modified.** It could be (CVE-2025-60855 means the
+  D340W accepts unsigned `.pak` images), but that is risky and pointless here:
+  the camera has no LoRa/ESP-NOW radio and no XPRS stack, so custom firmware
+  would still just be sending to a station over the LAN — which the app does.
+- **Transport**: UDP datagram to `255.255.255.255:4242` and each interface's
+  directed broadcast (`geogram_xprslan`, `XPRSLAN_PORT`). One datagram = one
+  wire packet, verbatim, no framing, no ack.
+- **Wire** (`lib/src/xprs/xprs_wire.dart`): `t:message f:X4DOOR
+  ts:<utc> scope:local m:Someone at the front door`. `t:` first, `m:` last,
+  ≤ 250 bytes, `ts:` UTC. Unsigned (the station accepts unsigned packets).
+- **Verified**: after a broadcast a station's own beacon reports
+  `hears:X4DOOR`, which the firmware emits only after receiving and parsing the
+  packet — so delivery and wire-format are confirmed against live hardware.
+- **Gotcha**: `GET /api/xprs/history` is *not* a reliable confirmation on these
+  SD-cardless dongles — its row set is effectively frozen and does not reflect
+  live LAN traffic. Confirm rendering on the station's own chat screen, not via
+  that endpoint.
+
+CLI parity: `tool/xprs_send.py "message" --send`.

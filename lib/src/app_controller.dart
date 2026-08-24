@@ -11,6 +11,8 @@ import 'reolink/discovery.dart';
 import 'reolink/event_poller.dart';
 import 'reolink/reolink_api.dart';
 import 'storage/capture_store.dart';
+import 'xprs/xprs_client.dart';
+import 'xprs/xprs_wire.dart';
 
 class LogLine {
   LogLine(this.at, this.text);
@@ -38,6 +40,7 @@ class AppController extends ChangeNotifier {
   ReolinkApi? _api;
   EventPoller? _poller;
   CaptureStore? _store;
+  final XprsClient _xprs = XprsClient();
   DeviceInfo? _info;
 
   PollerStatus _status = PollerStatus.stopped;
@@ -191,7 +194,44 @@ class AppController extends ChangeNotifier {
       _openLiveView.add(event);
     }
 
+    if (settings.xprsForwards(event.trigger)) unawaited(_forwardToXprs(event));
+
     if (settings.saveClip) unawaited(_recordClip(event));
+  }
+
+  /// Broadcasts a doorbell event to every XPRS station on the LAN.
+  ///
+  /// Best-effort: the doorbell path must never wait on or be broken by the
+  /// bridge, so this only ever logs its outcome.
+  Future<void> _forwardToXprs(DoorbellEvent event) async {
+    final wire = XprsWire.build(
+      from: settings.xprsCallsign,
+      message: 'Someone at the front door',
+      scopeLocal: settings.xprsScopeLocal,
+      at: event.at,
+    );
+    try {
+      final ok = await _xprs.broadcast(wire);
+      _addLog(
+        ok
+            ? 'XPRS: broadcast on the LAN'
+            : 'XPRS: broadcast failed (no interface took it)',
+      );
+    } catch (e) {
+      _addLog('XPRS: broadcast error $e');
+    }
+  }
+
+  /// Sends a one-off test broadcast, for the settings screen.
+  Future<bool> sendXprsTest() async {
+    final wire = XprsWire.build(
+      from: settings.xprsCallsign,
+      message: 'Doorbell bridge test',
+      scopeLocal: settings.xprsScopeLocal,
+    );
+    final ok = await _xprs.broadcast(wire);
+    _addLog(ok ? 'XPRS: test broadcast sent' : 'XPRS: test broadcast failed');
+    return ok;
   }
 
   Future<String?> _captureSnapshot(DoorbellEvent event) async {

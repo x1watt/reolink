@@ -119,6 +119,29 @@ class Settings extends ChangeNotifier {
   Duration get cooldown => Duration(seconds: _get<int>('cooldownSeconds', 15));
   Future<void> setCooldownSeconds(int v) => _set('cooldownSeconds', v);
 
+  // ---- XPRS LAN bridge --------------------------------------------------
+
+  /// When on, a doorbell press is broadcast as an XPRS message on the LAN so
+  /// every XPRS station on the subnet hears it. Off by default.
+  bool get xprsEnabled => _get<bool>('xprsEnabled', false);
+  Future<void> setXprsEnabled(bool v) => _set('xprsEnabled', v);
+
+  /// The sender callsign. X4 is the XPRS prefix for "automated device operated
+  /// by a controller", which is exactly what a doorbell bridge is.
+  String get xprsCallsign => _get<String>('xprsCallsign', 'X4DOOR');
+  Future<void> setXprsCallsign(String v) =>
+      _set('xprsCallsign', v.trim().isEmpty ? 'X4DOOR' : v.trim());
+
+  /// Include `scope:local`, keeping the message on the LAN (off LoRa/Reticulum)
+  /// and in the chat page's Local room.
+  bool get xprsScopeLocal => _get<bool>('xprsScopeLocal', true);
+  Future<void> setXprsScopeLocal(bool v) => _set('xprsScopeLocal', v);
+
+  /// Which triggers forward to XPRS. Only the button press for now, so motion
+  /// and AI do not flood the chat; widening this is a one-line change.
+  bool xprsForwards(DoorbellTrigger t) =>
+      xprsEnabled && t == DoorbellTrigger.visitor;
+
   /// How often to ask the camera for events.
   Duration get pollInterval =>
       Duration(milliseconds: _get<int>('pollMillis', 400));

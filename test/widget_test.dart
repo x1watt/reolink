@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reolink_doorbell/src/reolink/detection_zone.dart';
+import 'package:reolink_doorbell/src/xprs/xprs_wire.dart';
 import 'package:reolink_doorbell/src/reolink/reolink_api.dart';
 import 'package:reolink_doorbell/src/reolink/ulaw.dart';
 
@@ -145,6 +146,92 @@ void main() {
       final json = config.toJson();
       expect(json['stay_time'], 5);
       expect(json['scope']['area'], '1111');
+    });
+  });
+
+  group('XprsWire', () {
+    test('t: is first and m: is last', () {
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'hi there');
+      expect(wire.startsWith('t:message '), isTrue);
+      final mIndex = wire.indexOf(' m:');
+      expect(mIndex, greaterThan(0));
+      // Nothing structural after m:.
+      expect(wire.substring(mIndex + 3), 'hi there');
+    });
+
+    test('includes f:, ts: and scope:local by default', () {
+      final wire = XprsWire.build(
+        from: 'X4DOOR',
+        message: 'x',
+        at: DateTime.utc(2026, 8, 24, 15, 40, 12),
+      );
+      expect(wire.contains(' f:X4DOOR '), isTrue);
+      expect(wire.contains(' ts:2026-08-24_15:40:12 '), isTrue);
+      expect(wire.contains(' scope:local '), isTrue);
+    });
+
+    test('scope:local can be omitted', () {
+      final wire = XprsWire.build(
+        from: 'X4DOOR',
+        message: 'x',
+        scopeLocal: false,
+      );
+      expect(wire.contains('scope:local'), isFalse);
+    });
+
+    test('timestamp is UTC in the exact station format', () {
+      final ts = XprsWire.timestamp(DateTime.utc(2026, 1, 2, 3, 4, 5));
+      expect(ts, '2026-01-02_03:04:05');
+    });
+
+    test('local time is converted to UTC', () {
+      final local = DateTime.utc(2026, 8, 24, 12, 0, 0).toLocal();
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'x', at: local);
+      expect(wire.contains(' ts:2026-08-24_12:00:00 '), isTrue);
+    });
+
+    test('control characters in the body become spaces', () {
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'a\nb\tc\u0000d');
+      expect(wire.endsWith('m:a b c d'), isTrue);
+      expect(wire.contains('\n'), isFalse);
+    });
+
+    test('spaces are stripped from the callsign so it stays one token', () {
+      final wire = XprsWire.build(from: 'X4 DOOR', message: 'x');
+      expect(wire.contains(' f:X4DOOR '), isTrue);
+    });
+
+    test('a d: recipient is placed before ts:', () {
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'hi', to: 'X3R8XX');
+      expect(wire.contains(' d:X3R8XX '), isTrue);
+      expect(wire.indexOf(' d:'), lessThan(wire.indexOf(' ts:')));
+    });
+
+    test('an over-long body is truncated so the wire fits 250 bytes', () {
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'A' * 500);
+      expect(wire.length, lessThanOrEqualTo(XprsWire.maxBytes));
+      // Structure survives: m: is still the last field.
+      final mIndex = wire.indexOf(' m:');
+      expect(mIndex, greaterThan(0));
+      expect(wire.substring(mIndex + 3), matches(RegExp(r'^A+$')));
+    });
+
+    test('multi-byte characters are not split by truncation', () {
+      // 'é' is two UTF-8 bytes; a run of them must never be cut mid-rune.
+      final wire = XprsWire.build(from: 'X4DOOR', message: 'é' * 300);
+      final bytes = wire.runes.fold<int>(0, (n, r) {
+        return n +
+            (r <= 0x7f
+                ? 1
+                : r <= 0x7ff
+                ? 2
+                : r <= 0xffff
+                ? 3
+                : 4);
+      });
+      expect(bytes, lessThanOrEqualTo(XprsWire.maxBytes));
+      // Decoding back is lossless — no half-rune at the end.
+      expect(() => wire.runes.toList(), returnsNormally);
     });
   });
 }

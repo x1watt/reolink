@@ -19,6 +19,7 @@ Built against a **Reolink Video Doorbell WiFi (D340W)**, firmware
 | Talk back | Our own RTSP client opens the ONVIF audio backchannel and streams G.711 µ-law RTP to `track3` |
 | Detection zone | 80x60 grid written to the camera with `SetMdAlarm` and `SetAiAlarm`, so filtered-out movement never reaches the app |
 | Dwell filter | `AiAlarm.stay_time`, the camera's own "must linger N seconds" filter |
+| XPRS bridge | on a button press, UDP-broadcasts an XPRS message to `255.255.255.255:4242` so every XPRS station on the LAN hears it |
 | Snapshot | `api.cgi cmd=Snap`, used for the notification thumbnail and the saved capture |
 | Clip | ffmpeg `-c copy` off the RTSP stream |
 
@@ -78,6 +79,7 @@ for talk-back), and optionally `ffmpeg` for clip recording.
     dart run tool/talk_test.dart tone 3  # send a 3 s tone to the door speaker
     dart run tool/talk_test.dart mic 10  # send 10 s of microphone to the door
     python3 tool/probe_camera.py --logout   # release the cached camera session
+    python3 tool/xprs_send.py "Someone at the door" --send   # broadcast an XPRS message
 
 The camera allows only a few concurrent logins and answers `max session` (-5)
 once they run out, which locks out the Reolink phone app too. Both the app and
