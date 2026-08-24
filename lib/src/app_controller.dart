@@ -11,6 +11,7 @@ import 'reolink/discovery.dart';
 import 'reolink/event_poller.dart';
 import 'reolink/reolink_api.dart';
 import 'storage/capture_store.dart';
+import 'storage/prebuffer.dart';
 import 'xprs/xprs_client.dart';
 import 'xprs/xprs_wire.dart';
 
@@ -40,6 +41,7 @@ class AppController extends ChangeNotifier {
   ReolinkApi? _api;
   EventPoller? _poller;
   CaptureStore? _store;
+  final PreBuffer _preBuffer = PreBuffer();
   final XprsClient _xprs = XprsClient();
   DeviceInfo? _info;
 
@@ -78,6 +80,10 @@ class AppController extends ChangeNotifier {
 
   /// The live API client, for screens that talk to the camera directly.
   ReolinkApi? get api => _api;
+
+  /// Where snapshots and clips are saved, for the gallery.
+  CaptureStore get captureStore =>
+      _store ??= CaptureStore(directoryOverride: settings.captureDir);
 
   /// Public log hook for UI-layer diagnostics (e.g. tray events).
   void logDebug(String text) => _addLog(text);
@@ -137,6 +143,9 @@ class AppController extends ChangeNotifier {
 
     _config = located;
     await credentials.save(located);
+    // Keep a rolling recording of the substream so a ring clip can include the
+    // seconds before the button was pressed.
+    unawaited(_preBuffer.start(located.rtspUrl()));
     final api = ReolinkApi(located);
     _api = api;
     try {
@@ -307,11 +316,24 @@ class AppController extends ChangeNotifier {
       _addLog('ffmpeg not installed, skipping clip recording');
       return;
     }
-    final path = await store.recordClip(
+    // The rolling buffer gives us footage from before the event, so a ring
+    // clip spans the approach and the moments after. If the buffer is not
+    // running (just started, or ffmpeg missing) fall back to a post-only clip.
+    String? path;
+    final outPath = await store.clipPath(event.at, event.trigger.name);
+    if (_preBuffer.isRunning) {
+      path = await _preBuffer.captureAround(
+        event.at,
+        outPath,
+        pre: settings.clipPreSeconds,
+        post: settings.clipPostSeconds,
+      );
+    }
+    path ??= await store.recordClip(
       at: event.at,
       trigger: event.trigger.name,
       rtspUrl: config.rtspUrl(main: settings.useMainStream),
-      seconds: settings.clipSeconds,
+      seconds: settings.clipPreSeconds + settings.clipPostSeconds,
     );
     if (path == null) {
       _addLog('Clip recording failed');
@@ -375,6 +397,7 @@ class AppController extends ChangeNotifier {
   Future<void> _teardown() async {
     _muteTicker?.cancel();
     _muteTicker = null;
+    await _preBuffer.stop();
     await _poller?.dispose();
     _poller = null;
     final api = _api;

@@ -78,6 +78,15 @@ class Settings extends ChangeNotifier {
   int get clipSeconds => _get<int>('clipSeconds', 20);
   Future<void> setClipSeconds(int v) => _set('clipSeconds', v);
 
+  /// Seconds of footage kept before the event (from the rolling buffer) and
+  /// after it, so a ring clip shows the approach as well as the moment. The
+  /// two default to 5 + 5 = a 10-second clip centred on the press.
+  int get clipPreSeconds => _get<int>('clipPreSeconds', 5);
+  Future<void> setClipPreSeconds(int v) => _set('clipPreSeconds', v);
+
+  int get clipPostSeconds => _get<int>('clipPostSeconds', 5);
+  Future<void> setClipPostSeconds(int v) => _set('clipPostSeconds', v);
+
   /// Empty means the default under the user's videos/pictures directory.
   String get captureDir => _get<String>('captureDir', '');
   Future<void> setCaptureDir(String v) => _set('captureDir', v);

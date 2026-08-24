@@ -58,6 +58,25 @@ class CaptureStore {
     return file.path;
   }
 
+  /// The on-disk path an event's clip will use (does not create it).
+  Future<String> clipPath(DateTime at, String trigger) async {
+    final dir = await directory();
+    return '${dir.path}/${_stamp(at)}-$trigger.mp4';
+  }
+
+  /// Saves a manual screenshot (a frame grabbed from the player). Named with a
+  /// `screenshot` tag so it is easy to tell apart from event snapshots.
+  Future<String> writeScreenshot(
+    DateTime at,
+    Uint8List bytes, {
+    String extension = 'png',
+  }) async {
+    final dir = await directory();
+    final file = File('${dir.path}/${_stamp(at)}-screenshot.$extension');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
   /// Records [seconds] of the RTSP stream with ffmpeg, copying the codecs so
   /// there is no transcoding cost. Returns null when ffmpeg is missing.
   Future<String?> recordClip({
@@ -117,7 +136,10 @@ class CaptureStore {
         .list()
         .where(
           (e) =>
-              e is File && (e.path.endsWith('.jpg') || e.path.endsWith('.mp4')),
+              e is File &&
+              (e.path.endsWith('.jpg') ||
+                  e.path.endsWith('.png') ||
+                  e.path.endsWith('.mp4')),
         )
         .cast<File>()
         .toList();

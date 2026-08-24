@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../config/settings.dart';
 import '../reolink/event_poller.dart';
+import 'gallery_screen.dart';
 import 'zone_editor.dart';
 import 'settings_screen.dart';
 
@@ -85,9 +86,24 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 20),
               _DetectorRow(controller: controller),
               const SizedBox(height: 20),
-              Text(
-                'Recent captures',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: [
+                  Text(
+                    'Recent captures',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            GalleryScreen(store: controller.captureStore),
+                      ),
+                    ),
+                    icon: const Icon(Icons.photo_library),
+                    label: const Text('Gallery'),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               _CaptureStrip(controller: controller),

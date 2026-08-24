@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -6,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../config/device_config.dart';
 import '../config/settings.dart';
+import '../storage/capture_store.dart';
 import '../reolink/talk_session.dart';
 
 /// Full-screen door camera with push-to-talk.
@@ -32,8 +34,12 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   late final VideoController _video;
   late final TalkSession _talk;
   late bool _useMain = widget.settings.useMainStream;
-  bool _muted = false;
+  bool _muted = true; // door audio starts muted so a popup does not blare
+  bool _shooting = false;
   String? _streamError;
+  late final CaptureStore _store = CaptureStore(
+    directoryOverride: widget.settings.captureDir,
+  );
 
   @override
   void initState() {
@@ -80,6 +86,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     debugPrint('opening $url');
     try {
       await _player.open(Media(url));
+      await _player.setVolume(_muted ? 0 : 100);
     } catch (e) {
       debugPrint('failed to open stream: $e');
       if (mounted) setState(() => _streamError = '$e');
@@ -96,6 +103,33 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     _talk.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  Future<void> _takeScreenshot() async {
+    if (_shooting) return;
+    setState(() => _shooting = true);
+    try {
+      final Uint8List? png = await _player.screenshot(format: 'image/png');
+      if (png == null || png.isEmpty) {
+        throw StateError('no frame yet');
+      }
+      final path = await _store.writeScreenshot(
+        DateTime.now(),
+        png,
+        extension: 'png',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Saved ${path.split('/').last}')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Screenshot failed: $e')));
+    } finally {
+      if (mounted) setState(() => _shooting = false);
+    }
   }
 
   @override
@@ -180,6 +214,11 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+              IconButton(
+                tooltip: 'Save a screenshot',
+                onPressed: _shooting ? null : _takeScreenshot,
+                icon: const Icon(Icons.photo_camera),
+              ),
               const SizedBox(width: 12),
               TextButton.icon(
                 onPressed: _toggleStream,
