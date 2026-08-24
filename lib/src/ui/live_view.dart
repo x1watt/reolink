@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../config/device_config.dart';
 import '../config/settings.dart';
 import '../storage/capture_store.dart';
+import '../reolink/reolink_api.dart';
 import '../reolink/talk_session.dart';
 
 /// Full-screen door camera with push-to-talk.
@@ -17,10 +18,14 @@ class LiveViewScreen extends StatefulWidget {
     required this.config,
     required this.settings,
     this.headline,
+    this.api,
   });
 
   final DeviceConfig config;
   final Settings settings;
+
+  /// Live API client, used to fetch an instant still while the stream loads.
+  final ReolinkApi? api;
 
   /// Shown as a banner, e.g. "Someone is at the door".
   final String? headline;
@@ -36,6 +41,11 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   late bool _useMain = widget.settings.useMainStream;
   bool _muted = true; // door audio starts muted so a popup does not blare
   bool _shooting = false;
+  Uint8List? _placeholder; // instant still shown until the first video frame
+  bool _videoReady = false;
+  StreamSubscription<int?>? _widthSub;
+  Timer? _watchdog;
+  int _retries = 0;
   String? _streamError;
   late final CaptureStore _store = CaptureStore(
     directoryOverride: widget.settings.captureDir,
@@ -54,8 +64,29 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     );
     _video = VideoController(_player);
     _talk = TalkSession(widget.config);
+    // Show a still from the camera right away so the screen is never blank
+    // while the RTSP stream connects — a black view reads as "not working".
+    _loadPlaceholder();
+    // The first decoded frame reports a width; that is when we drop the still.
+    _widthSub = _player.stream.width.listen((w) {
+      if (w != null && w > 0 && mounted && !_videoReady) {
+        _watchdog?.cancel();
+        setState(() => _videoReady = true);
+      }
+    });
     _openStream();
     if (widget.settings.talkOnOpen) unawaited(_talk.start());
+  }
+
+  Future<void> _loadPlaceholder() async {
+    final api = widget.api;
+    if (api == null) return;
+    try {
+      final bytes = await api.snapshot();
+      if (mounted && !_videoReady) setState(() => _placeholder = bytes);
+    } catch (_) {
+      // No still available; the stream will fill in shortly.
+    }
   }
 
   Future<void> _openStream() async {
@@ -84,9 +115,21 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     }
     final url = widget.config.rtspUrl(main: _useMain);
     debugPrint('opening $url');
+    _watchdog?.cancel();
     try {
       await _player.open(Media(url));
       await _player.setVolume(_muted ? 0 : 100);
+      // If no frame shows within a few seconds the RTSP session probably stalled
+      // (a common camera/WiFi hiccup); reopen it once or twice automatically so
+      // the user does not have to click around to get a picture.
+      _watchdog = Timer(const Duration(seconds: 6), () {
+        if (!mounted || _videoReady) return;
+        if (_retries < 2) {
+          _retries++;
+          debugPrint('stream stalled, retry $_retries');
+          _openStream();
+        }
+      });
     } catch (e) {
       debugPrint('failed to open stream: $e');
       if (mounted) setState(() => _streamError = '$e');
@@ -94,12 +137,18 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   }
 
   Future<void> _toggleStream() async {
-    setState(() => _useMain = !_useMain);
+    setState(() {
+      _useMain = !_useMain;
+      _videoReady = false;
+      _retries = 0;
+    });
     await _openStream();
   }
 
   @override
   void dispose() {
+    _watchdog?.cancel();
+    _widthSub?.cancel();
     _talk.dispose();
     _player.dispose();
     super.dispose();
@@ -156,10 +205,25 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
                         style: const TextStyle(color: Colors.white70),
                       ),
                     )
-                  : Video(
-                      controller: _video,
-                      controls: NoVideoControls,
-                      fit: BoxFit.contain,
+                  : Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Video(
+                          controller: _video,
+                          controls: NoVideoControls,
+                          fit: BoxFit.contain,
+                        ),
+                        if (!_videoReady && _placeholder != null)
+                          Image.memory(_placeholder!, fit: BoxFit.contain),
+                        if (!_videoReady)
+                          const Center(
+                            child: SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                      ],
                     ),
             ),
           ),

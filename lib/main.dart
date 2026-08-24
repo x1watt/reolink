@@ -340,6 +340,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
           config: config,
           settings: widget.settings,
           headline: headline,
+          api: _controller.api,
         ),
       ),
     );
