@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:tray_manager/tray_manager.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:path_provider/path_provider.dart';
+import 'package:system_tray/system_tray.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'src/app_controller.dart';
@@ -92,8 +94,7 @@ class DoorbellApp extends StatefulWidget {
   State<DoorbellApp> createState() => _DoorbellAppState();
 }
 
-class _DoorbellAppState extends State<DoorbellApp>
-    with WindowListener, TrayListener {
+class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   final _navigator = GlobalKey<NavigatorState>();
   late final Notifier _notifier;
   late final AppController _controller;
@@ -153,8 +154,7 @@ class _DoorbellAppState extends State<DoorbellApp>
   void dispose() {
     _debug?.stop();
     _controller.removeListener(_refreshTray);
-    trayManager.removeListener(this);
-    unawaited(trayManager.destroy());
+    unawaited(_systemTray.destroy());
     windowManager.removeListener(this);
     _openSub?.cancel();
     _controller.dispose();
@@ -163,77 +163,100 @@ class _DoorbellAppState extends State<DoorbellApp>
 
   // ---- system tray -------------------------------------------------------
 
+  final SystemTray _systemTray = SystemTray();
+  final Map<String, String> _trayIconPaths = {}; // asset -> extracted abs path
   int _trayUnread = -1; // forces the first refresh to run
+  bool _trayReady = false;
 
   Future<void> _initTray() async {
-    trayManager.addListener(this);
-    // Each call is isolated: on GNOME/ayatana setToolTip throws (the item has
-    // no ToolTip property), and it must not stop the icon or — the important
-    // one — the context menu from being set. An empty menu is why clicking the
-    // icon did nothing: GNOME shows the menu on click, so no items means no
-    // reaction.
-    await _tray(() => trayManager.setIcon('assets/tray/tray.png'));
-    await _buildTrayMenu();
-    await _tray(() => trayManager.setToolTip('Reolink doorbell'));
-  }
-
-  Future<void> _tray(Future<void> Function() op) async {
+    // appindicator needs real files on disk, not bundled-asset URIs, so the
+    // icons are unpacked once into the support directory.
+    await _extractTrayIcons();
     try {
-      await op();
+      await _systemTray.initSystemTray(
+        title: 'Reolink doorbell',
+        iconPath: _trayIconPaths['tray.png'] ?? 'assets/tray/tray.png',
+        toolTip: 'Reolink doorbell',
+      );
+      final menu = Menu();
+      await menu.buildFrom([
+        MenuItemLabel(
+          label: 'Open Reolink doorbell',
+          onClicked: (_) => _showFromTray(),
+        ),
+        MenuItemLabel(
+          label: 'Test ring',
+          onClicked: (_) => unawaited(_controller.simulateRing()),
+        ),
+        MenuSeparator(),
+        MenuItemLabel(label: 'Quit', onClicked: (_) => unawaited(_quit())),
+      ]);
+      await _systemTray.setContextMenu(menu);
+      // Left click opens the window; right click shows the menu. On desktops
+      // where the shell forces the menu on any click, the menu's first item
+      // ("Open") is the same action.
+      _systemTray.registerSystemTrayEventHandler((eventName) {
+        if (eventName == kSystemTrayEventClick ||
+            eventName == kSystemTrayEventDoubleClick) {
+          unawaited(_showFromTray());
+        } else if (eventName == kSystemTrayEventRightClick) {
+          unawaited(_systemTray.popUpContextMenu());
+        }
+      });
+      _trayReady = true;
+      _refreshTray();
     } catch (_) {
-      // Unsupported on this desktop; keep going.
+      // No usable tray on this session; the app still runs and polls.
     }
   }
 
-  Future<void> _buildTrayMenu() async {
-    await trayManager.setContextMenu(
-      Menu(
-        items: [
-          MenuItem(key: 'open', label: 'Open Reolink doorbell'),
-          MenuItem(key: 'ring', label: 'Test ring'),
-          MenuItem.separator(),
-          MenuItem(key: 'quit', label: 'Quit'),
-        ],
-      ),
-    );
+  Future<void> _extractTrayIcons() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final trayDir = Directory('${dir.path}/tray');
+      await trayDir.create(recursive: true);
+      final names = [
+        'tray.png',
+        for (var i = 1; i <= 9; i++) 'tray_$i.png',
+        'tray_9plus.png',
+      ];
+      for (final name in names) {
+        final data = await rootBundle.load('assets/tray/$name');
+        final file = File('${trayDir.path}/$name');
+        await file.writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        );
+        _trayIconPaths[name] = file.path;
+      }
+    } catch (_) {
+      // Fall back to asset paths; some platforms resolve those directly.
+    }
+  }
+
+  String _iconPathFor(int unread) {
+    final name = unread <= 0
+        ? 'tray.png'
+        : unread > 9
+        ? 'tray_9plus.png'
+        : 'tray_$unread.png';
+    return _trayIconPaths[name] ?? 'assets/tray/$name';
   }
 
   /// Reflects the unread count on the tray icon and tooltip.
   void _refreshTray() {
+    if (!_trayReady) return;
     final unread = _controller.unread;
     if (unread == _trayUnread) return;
     _trayUnread = unread;
-    if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
-    final icon = unread <= 0
-        ? 'assets/tray/tray.png'
-        : unread > 9
-        ? 'assets/tray/tray_9plus.png'
-        : 'assets/tray/tray_$unread.png';
     final tip = unread <= 0
         ? 'Reolink doorbell'
         : '$unread missed ${unread == 1 ? 'alert' : 'alerts'} at the door';
     () async {
-      await _tray(() => trayManager.setIcon(icon));
-      await _tray(() => trayManager.setToolTip(tip));
+      try {
+        await _systemTray.setImage(_iconPathFor(unread));
+        await _systemTray.setToolTip(tip);
+      } catch (_) {}
     }();
-  }
-
-  @override
-  void onTrayIconMouseDown() => _showFromTray();
-
-  @override
-  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
-
-  @override
-  void onTrayMenuItemClick(MenuItem item) {
-    switch (item.key) {
-      case 'open':
-        _showFromTray();
-      case 'ring':
-        unawaited(_controller.simulateRing());
-      case 'quit':
-        unawaited(_quit());
-    }
   }
 
   /// Brings the window up from the tray and clears the unread badge.
@@ -247,7 +270,7 @@ class _DoorbellAppState extends State<DoorbellApp>
   Future<void> _quit() async {
     _quitting = true;
     await _controller.shutdown();
-    await trayManager.destroy();
+    await _systemTray.destroy();
     await windowManager.destroy();
   }
 
@@ -266,7 +289,10 @@ class _DoorbellAppState extends State<DoorbellApp>
   }
 
   @override
-  void onWindowRestore() => _controller.markSeen();
+  void onWindowRestore() {
+    if (_autoRaising) return; // our own un-minimise (e.g. a ring popup)
+    _controller.markSeen();
+  }
 
   Future<void> _openLive({String? headline}) async {
     final config = _controller.config;
@@ -314,7 +340,14 @@ class _DoorbellAppState extends State<DoorbellApp>
     try {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
+      // GNOME denies a plain focus() the right to steal focus, so the window
+      // would appear but stay behind. A brief always-on-top pulse forces it to
+      // the front without permanently pinning it there.
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.show();
       await windowManager.focus();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await windowManager.setAlwaysOnTop(false);
     } catch (_) {
       // Window manager may refuse focus stealing; the notification still fired.
     } finally {

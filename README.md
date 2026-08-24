@@ -74,7 +74,7 @@ while away — cleared when you bring the window up. Quit from the tray menu.
     flutter run -d linux
 
 Requirements on Linux: `libmpv` (video), `arecord` from alsa-utils (microphone
-for talk-back), `libayatana-appindicator3-dev` (system-tray icon, build-time),
+for talk-back), `libayatana-appindicator3-dev` (system-tray icon via system_tray, build-time),
 and optionally `ffmpeg` for clip recording.
 
 ## Command line tools
