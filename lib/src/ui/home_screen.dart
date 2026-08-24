@@ -1,0 +1,275 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../app_controller.dart';
+import '../config/settings.dart';
+import '../reolink/event_poller.dart';
+import 'settings_screen.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    required this.settings,
+    required this.onOpenLive,
+  });
+
+  final AppController controller;
+  final Settings settings;
+  final VoidCallback onOpenLive;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final config = controller.config;
+        final info = controller.deviceInfo;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(
+              info?.name.isNotEmpty == true ? info!.name : 'Reolink doorbell',
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Settings',
+                icon: const Icon(Icons.settings),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsScreen(
+                      controller: controller,
+                      settings: settings,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _StatusCard(controller: controller),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: config == null ? null : onOpenLive,
+                    icon: const Icon(Icons.videocam),
+                    label: const Text('Open live view'),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton.icon(
+                    onPressed: config == null
+                        ? null
+                        : () => controller.simulateRing(),
+                    icon: const Icon(Icons.notifications_active),
+                    label: const Text('Test ring'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              _DetectorRow(controller: controller),
+              const SizedBox(height: 20),
+              Text(
+                'Recent captures',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              _CaptureStrip(controller: controller),
+              const SizedBox(height: 20),
+              Text('Activity', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              _LogList(controller: controller),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StatusCard extends StatelessWidget {
+  const _StatusCard({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final status = controller.status;
+    final (icon, color, label) = switch (status) {
+      PollerStatus.connected => (
+        Icons.check_circle,
+        Colors.green,
+        'Watching the doorbell',
+      ),
+      PollerStatus.searching => (
+        Icons.search,
+        Colors.orange,
+        controller.statusMessage ?? 'Searching the LAN',
+      ),
+      PollerStatus.error => (
+        Icons.error,
+        theme.colorScheme.error,
+        controller.statusMessage ?? 'Connection problem',
+      ),
+      PollerStatus.stopped => (Icons.pause_circle, Colors.grey, 'Stopped'),
+    };
+    final info = controller.deviceInfo;
+    final config = controller.config;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: color),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(label, style: theme.textTheme.titleMedium),
+                ),
+              ],
+            ),
+            if (status == PollerStatus.searching &&
+                controller.searchProgress > 0) ...[
+              const SizedBox(height: 10),
+              LinearProgressIndicator(value: controller.searchProgress),
+            ],
+            const SizedBox(height: 12),
+            if (config != null)
+              Text(
+                '${config.host}  •  ${info?.model ?? 'unknown model'}'
+                '${info != null ? '  •  fw ${info.firmware}' : ''}',
+                style: theme.textTheme.bodySmall,
+              ),
+            if (controller.lastPoll != null)
+              Text(
+                'Last poll ${_hms(controller.lastPoll!)}',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _hms(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+  }
+}
+
+/// Live view of what the camera currently reports, straight from GetEvents.
+class _DetectorRow extends StatelessWidget {
+  const _DetectorRow({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final snap = controller.lastSnapshot;
+    if (snap == null) return const SizedBox.shrink();
+    final chips = <Widget>[];
+    for (final t in DoorbellTrigger.values) {
+      final state = switch (t) {
+        DoorbellTrigger.visitor => snap.visitor,
+        DoorbellTrigger.motion => snap.motion,
+        _ => snap.aiFor(t.aiKey!),
+      };
+      if (!state.supported) continue;
+      chips.add(
+        Chip(
+          avatar: Icon(
+            state.active ? Icons.circle : Icons.circle_outlined,
+            size: 14,
+            color: state.active ? Colors.red : Colors.grey,
+          ),
+          label: Text(t.label),
+        ),
+      );
+    }
+    return Wrap(spacing: 8, runSpacing: 8, children: chips);
+  }
+}
+
+class _CaptureStrip extends StatelessWidget {
+  const _CaptureStrip({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final captures = controller.captures;
+    if (captures.isEmpty) {
+      return Text('Nothing yet.', style: Theme.of(context).textTheme.bodySmall);
+    }
+    return SizedBox(
+      height: 130,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: captures.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, i) {
+          final c = captures[i];
+          final file = File(c.snapshotPath);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: file.existsSync()
+                    ? Image.file(file, height: 96, fit: BoxFit.cover)
+                    : Container(width: 128, height: 96, color: Colors.black12),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${c.trigger} ${_hm(c.at)}'
+                '${c.clipPath != null ? '  🎬' : ''}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  static String _hm(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.hour)}:${two(t.minute)}';
+  }
+}
+
+class _LogList extends StatelessWidget {
+  const _LogList({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = controller.log.take(40).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in lines)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              '${_hms(line.at)}  ${line.text}',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static String _hms(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+  }
+}

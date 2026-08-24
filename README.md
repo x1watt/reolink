@@ -1,0 +1,72 @@
+# Reolink doorbell — LAN only
+
+A Flutter app that watches a Reolink video doorbell over the local network and,
+the moment someone presses the button, raises a notification and puts the live
+camera on screen with two-way audio. No cloud, no Reolink account, no port
+forwarding: every packet stays on the LAN.
+
+Built against a **Reolink Video Doorbell WiFi (D340W)**, firmware
+`v3.0.0.4662_2508071282`.
+
+## How it works
+
+| Need | Mechanism |
+|------|-----------|
+| Find the doorbell after DHCP moves it | Last known IP, then a /24 sweep of TCP 9000/80 confirmed by an unauthenticated `GetDevInfo` returning `rspCode -6`, then a serial/MAC match |
+| Detect the ring | Poll `api.cgi cmd=GetEvents`, rising edge of `visitor.alarm_state` |
+| Detect a person | Same reply, `ai.people.alarm_state` |
+| Video and door audio | RTSP `rtsp://<ip>:554/Preview_01_sub` (or `_main`), played by media_kit/libmpv over TCP |
+| Talk back | Our own RTSP client opens the ONVIF audio backchannel and streams G.711 µ-law RTP to `track3` |
+| Snapshot | `api.cgi cmd=Snap`, used for the notification thumbnail and the saved capture |
+| Clip | ffmpeg `-c copy` off the RTSP stream |
+
+ONVIF events are deliberately unused: the D340W reports `FixedTopicSet` with
+motion topics only and no visitor topic, so it cannot deliver a button press.
+See `doc/device-capabilities.md` for the full probe.
+
+## Camera setup
+
+In the Reolink app, under Settings → Network → Advanced → Port Settings,
+enable **HTTP**, **RTSP** and **ONVIF**. Recent firmware ships with all three
+off, which leaves only the proprietary port 9000 reachable.
+
+## Credentials
+
+They are never stored in this repository. On desktop the app reads
+
+    ~/.secrets/reolink/credentials.json
+
+(override the path with the `REOLINK_SECRETS` environment variable):
+
+    {
+      "host": "192.168.178.142",
+      "username": "admin",
+      "password": "...",
+      "port": 80,
+      "rtsp_port": 554,
+      "onvif_port": 8000
+    }
+
+The file is written mode 600 in a directory mode 700. `secrets/`, `*.env` and
+similar are also in `.gitignore` as a second line of defence. On Android, where
+there is no such directory, the values go to the platform's shared preferences
+instead, entered through the Settings screen.
+
+## Running
+
+    flutter run -d linux
+
+Requirements on Linux: `libmpv` (video), `arecord` from alsa-utils (microphone
+for talk-back), and optionally `ffmpeg` for clip recording.
+
+## Command line tools
+
+    python3 tool/scan_lan.py             # port-scan the LAN
+    python3 tool/probe_camera.py         # log in and dump the camera's config
+    python3 tool/watch_events.py 120     # print every event transition for 120 s
+    dart run tool/talk_test.dart tone 3  # send a 3 s tone to the door speaker
+    dart run tool/talk_test.dart mic 10  # send 10 s of microphone to the door
+
+## Tests
+
+    flutter test

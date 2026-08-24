@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'config/credential_store.dart';
+import 'config/device_config.dart';
+import 'config/settings.dart';
+import 'notify/notifier.dart';
+import 'reolink/discovery.dart';
+import 'reolink/event_poller.dart';
+import 'reolink/reolink_api.dart';
+import 'storage/capture_store.dart';
+
+class LogLine {
+  LogLine(this.at, this.text);
+  final DateTime at;
+  final String text;
+}
+
+/// Owns the doorbell connection and turns triggers into user-visible actions.
+class AppController extends ChangeNotifier {
+  AppController({
+    required this.settings,
+    required this.credentials,
+    required this.notifier,
+  });
+
+  final Settings settings;
+  final CredentialStore credentials;
+  final Notifier notifier;
+
+  final _discovery = DoorbellDiscovery();
+  final _log = <LogLine>[];
+  final _captures = <Capture>[];
+
+  DeviceConfig? _config;
+  ReolinkApi? _api;
+  EventPoller? _poller;
+  CaptureStore? _store;
+  DeviceInfo? _info;
+
+  PollerStatus _status = PollerStatus.stopped;
+  String? _statusMessage;
+  DateTime? _lastPoll;
+  EventSnapshot? _lastSnapshot;
+  double _searchProgress = 0;
+  final Map<DoorbellTrigger, DateTime> _lastFired = {};
+
+  /// Raised when a trigger should bring the live view to the front.
+  final _openLiveView = StreamController<DoorbellEvent>.broadcast();
+  Stream<DoorbellEvent> get openLiveView => _openLiveView.stream;
+
+  DeviceConfig? get config => _config;
+  DeviceInfo? get deviceInfo => _info;
+  PollerStatus get status => _status;
+  String? get statusMessage => _statusMessage;
+  DateTime? get lastPoll => _lastPoll;
+  EventSnapshot? get lastSnapshot => _lastSnapshot;
+  double get searchProgress => _searchProgress;
+  List<LogLine> get log => List.unmodifiable(_log.reversed);
+  List<Capture> get captures => List.unmodifiable(_captures.reversed);
+  bool get isConfigured => _config != null;
+
+  void _addLog(String text) {
+    _log.add(LogLine(DateTime.now(), text));
+    if (_log.length > 300) _log.removeRange(0, _log.length - 300);
+    notifyListeners();
+  }
+
+  Future<void> start() async {
+    await notifier.init();
+    final loaded = await credentials.load();
+    if (loaded == null) {
+      _addLog('No credentials yet. Add them in Settings.');
+      return;
+    }
+    await connect(loaded);
+  }
+
+  Future<void> connect(DeviceConfig config) async {
+    await _teardown();
+    _config = config;
+    _store = CaptureStore(directoryOverride: settings.captureDir);
+    _status = PollerStatus.searching;
+    _statusMessage = 'Locating doorbell';
+    notifyListeners();
+
+    final located = await _discovery.locate(
+      config,
+      onProgress: (p) {
+        _searchProgress = p;
+        notifyListeners();
+      },
+      onLog: _addLog,
+    );
+    if (located == null) {
+      _status = PollerStatus.error;
+      _statusMessage = 'Doorbell not found on the LAN';
+      notifyListeners();
+      return;
+    }
+
+    _config = located;
+    await credentials.save(located);
+    final api = ReolinkApi(located);
+    _api = api;
+    try {
+      _info = await api.getDeviceInfo();
+      _addLog(
+        'Connected to ${_info!.model} "${_info!.name}" '
+        'at ${located.host} (fw ${_info!.firmware})',
+      );
+    } catch (e) {
+      _addLog('Connected but GetDevInfo failed: $e');
+    }
+
+    final poller = EventPoller(api: api, interval: settings.pollInterval)
+      ..onLost = _rediscover;
+    _poller = poller;
+    poller.events.listen(_handleEvent);
+    poller.states.listen((s) {
+      _status = s.status;
+      _statusMessage = s.message;
+      _lastPoll = s.lastPoll ?? _lastPoll;
+      notifyListeners();
+    });
+    poller.snapshots.listen((s) {
+      _lastSnapshot = s;
+      notifyListeners();
+    });
+    poller.start();
+  }
+
+  Future<void> _rediscover() async {
+    final current = _config;
+    if (current == null) return;
+    _addLog('Connection lost, re-scanning the LAN for the doorbell');
+    final located = await _discovery.locate(
+      current,
+      onProgress: (p) {
+        _searchProgress = p;
+        notifyListeners();
+      },
+      onLog: _addLog,
+    );
+    if (located == null) {
+      _addLog('Still not found; will keep retrying');
+      return;
+    }
+    _config = located;
+    await credentials.save(located);
+    final api = _api;
+    if (api != null) {
+      api.config = located;
+      api.invalidateToken();
+    }
+    _addLog('Doorbell moved to ${located.host}');
+    notifyListeners();
+  }
+
+  Future<void> _handleEvent(DoorbellEvent event) async {
+    if (!settings.triggerEnabled(event.trigger)) return;
+    final last = _lastFired[event.trigger];
+    if (last != null && event.at.difference(last) < settings.cooldown) return;
+    _lastFired[event.trigger] = event.at;
+
+    final isRing = event.trigger == DoorbellTrigger.visitor;
+    _addLog('${event.trigger.label} triggered');
+
+    String? snapshotPath;
+    if (settings.saveSnapshot) {
+      snapshotPath = await _captureSnapshot(event);
+    }
+
+    if (settings.playChime && isRing) unawaited(notifier.playChime());
+
+    await notifier.showRing(
+      title: isRing
+          ? 'Someone is at the door'
+          : '${event.trigger.label} at the door',
+      body: _formatTime(event.at),
+      thumbnailPath: snapshotPath,
+      urgent: isRing,
+    );
+
+    if (settings.ringAction == RingAction.popup) {
+      _openLiveView.add(event);
+    }
+
+    if (settings.saveClip) unawaited(_recordClip(event));
+  }
+
+  Future<String?> _captureSnapshot(DoorbellEvent event) async {
+    final api = _api, store = _store;
+    if (api == null || store == null) return null;
+    try {
+      final Uint8List jpeg = await api.snapshot();
+      final path = await store.writeSnapshot(
+        event.at,
+        event.trigger.name,
+        jpeg,
+      );
+      _captures.add(
+        Capture(at: event.at, trigger: event.trigger.label, snapshotPath: path),
+      );
+      notifyListeners();
+      return path;
+    } catch (e) {
+      _addLog('Snapshot failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> _recordClip(DoorbellEvent event) async {
+    final config = _config, store = _store;
+    if (config == null || store == null) return;
+    if (!await CaptureStore.hasFfmpeg()) {
+      _addLog('ffmpeg not installed, skipping clip recording');
+      return;
+    }
+    final path = await store.recordClip(
+      at: event.at,
+      trigger: event.trigger.name,
+      rtspUrl: config.rtspUrl(main: settings.useMainStream),
+      seconds: settings.clipSeconds,
+    );
+    if (path == null) {
+      _addLog('Clip recording failed');
+      return;
+    }
+    for (final c in _captures.reversed) {
+      if (c.at == event.at) {
+        c.clipPath = path;
+        break;
+      }
+    }
+    _addLog('Saved clip ${path.split(Platform.pathSeparator).last}');
+  }
+
+  static String _formatTime(DateTime at) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+  }
+
+  /// Manual test path used by the "Test ring" button.
+  Future<void> simulateRing() =>
+      _handleEvent(DoorbellEvent(DoorbellTrigger.visitor, DateTime.now()));
+
+  Future<void> _teardown() async {
+    await _poller?.dispose();
+    _poller = null;
+    _api?.dispose();
+    _api = null;
+  }
+
+  @override
+  void dispose() {
+    _teardown();
+    _openLiveView.close();
+    notifier.dispose();
+    super.dispose();
+  }
+}

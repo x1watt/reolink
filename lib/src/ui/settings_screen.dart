@@ -1,0 +1,220 @@
+import 'package:flutter/material.dart';
+
+import '../app_controller.dart';
+import '../config/device_config.dart';
+import '../config/settings.dart';
+import '../reolink/event_poller.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({
+    super.key,
+    required this.controller,
+    required this.settings,
+  });
+
+  final AppController controller;
+  final Settings settings;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final TextEditingController _host;
+  late final TextEditingController _user;
+  late final TextEditingController _pass;
+  var _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final c = widget.controller.config;
+    _host = TextEditingController(text: c?.host ?? '');
+    _user = TextEditingController(text: c?.username ?? 'admin');
+    _pass = TextEditingController(text: c?.password ?? '');
+  }
+
+  @override
+  void dispose() {
+    _host.dispose();
+    _user.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    final existing = widget.controller.config;
+    final config =
+        (existing ??
+                const DeviceConfig(host: '', username: 'admin', password: ''))
+            .copyWith(
+              host: _host.text.trim(),
+              username: _user.text.trim(),
+              password: _pass.text,
+            );
+    await widget.controller.connect(config);
+    if (mounted) setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: AnimatedBuilder(
+        animation: s,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _section('Doorbell'),
+            TextField(
+              controller: _host,
+              decoration: const InputDecoration(
+                labelText: 'IP address',
+                helperText:
+                    'The app re-finds the doorbell automatically if DHCP moves it.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _user,
+              decoration: const InputDecoration(labelText: 'Username'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _pass,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password'),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Stored in ${widget.controller.credentials.sourceDescription}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: const Icon(Icons.link),
+              label: Text(_saving ? 'Connecting…' : 'Save and connect'),
+            ),
+
+            _section('When something is detected'),
+            RadioGroup<RingAction>(
+              groupValue: s.ringAction,
+              onChanged: (v) => v == null ? null : s.setRingAction(v),
+              child: Column(
+                children: [
+                  for (final action in RingAction.values)
+                    RadioListTile<RingAction>(
+                      value: action,
+                      title: Text(action.label),
+                    ),
+                ],
+              ),
+            ),
+            SwitchListTile(
+              value: s.playChime,
+              onChanged: s.setPlayChime,
+              title: const Text('Play a chime on this machine'),
+              subtitle: const Text('So you hear the bell from another room'),
+            ),
+            SwitchListTile(
+              value: s.saveSnapshot,
+              onChanged: s.setSaveSnapshot,
+              title: const Text('Save a snapshot'),
+            ),
+            SwitchListTile(
+              value: s.saveClip,
+              onChanged: s.setSaveClip,
+              title: const Text('Record a short clip'),
+              subtitle: Text(
+                '${s.clipSeconds} seconds, needs ffmpeg installed',
+              ),
+            ),
+            Slider(
+              value: s.clipSeconds.toDouble(),
+              min: 5,
+              max: 60,
+              divisions: 11,
+              label: '${s.clipSeconds}s',
+              onChanged: (v) => s.setClipSeconds(v.round()),
+            ),
+
+            _section('Triggers'),
+            for (final t in DoorbellTrigger.values)
+              SwitchListTile(
+                value: s.triggerEnabled(t),
+                onChanged: t == DoorbellTrigger.visitor
+                    ? null
+                    : (v) => s.setTriggerEnabled(t, v),
+                title: Text(t.label),
+                subtitle: t == DoorbellTrigger.visitor
+                    ? const Text('The button press. Always on.')
+                    : null,
+              ),
+
+            _section('Stream and polling'),
+            SwitchListTile(
+              value: s.useMainStream,
+              onChanged: s.setUseMainStream,
+              title: const Text('Open the main stream'),
+              subtitle: const Text(
+                '2560x1920 instead of 640x480. Slower to appear.',
+              ),
+            ),
+            SwitchListTile(
+              value: s.talkOnOpen,
+              onChanged: s.setTalkOnOpen,
+              title: const Text('Start talking as soon as the view opens'),
+              subtitle: const Text(
+                'Off by default so the door cannot hear the '
+                'room unexpectedly',
+              ),
+            ),
+            ListTile(
+              title: const Text('Poll interval'),
+              subtitle: Text(
+                '${s.pollInterval.inMilliseconds} ms — how quickly '
+                'a press is noticed',
+              ),
+            ),
+            Slider(
+              value: s.pollInterval.inMilliseconds.toDouble(),
+              min: 200,
+              max: 2000,
+              divisions: 9,
+              label: '${s.pollInterval.inMilliseconds} ms',
+              onChanged: (v) => s.setPollMillis(v.round()),
+            ),
+            ListTile(
+              title: const Text('Repeat suppression'),
+              subtitle: Text(
+                '${s.cooldown.inSeconds} s between notifications '
+                'for the same trigger',
+              ),
+            ),
+            Slider(
+              value: s.cooldown.inSeconds.toDouble(),
+              min: 0,
+              max: 60,
+              divisions: 12,
+              label: '${s.cooldown.inSeconds} s',
+              onChanged: (v) => s.setCooldownSeconds(v.round()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.only(top: 24, bottom: 8),
+    child: Text(
+      title,
+      style: Theme.of(
+        context,
+      ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+    ),
+  );
+}
