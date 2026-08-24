@@ -32,18 +32,20 @@ Future<void> main(List<String> args) async {
         title: 'Reolink doorbell',
       ),
       () async {
-        if (startMinimized) {
-          await windowManager.hide();
-        } else {
-          await windowManager.show();
-        }
+        if (!startMinimized) await windowManager.show();
       },
     );
   }
 
   final settings = await Settings.load();
   final credentials = await CredentialStore.open();
-  runApp(DoorbellApp(settings: settings, credentials: credentials));
+  runApp(
+    DoorbellApp(
+      settings: settings,
+      credentials: credentials,
+      startMinimized: startMinimized && isDesktop,
+    ),
+  );
 }
 
 class DoorbellApp extends StatefulWidget {
@@ -51,10 +53,12 @@ class DoorbellApp extends StatefulWidget {
     super.key,
     required this.settings,
     required this.credentials,
+    this.startMinimized = false,
   });
 
   final Settings settings;
   final CredentialStore credentials;
+  final bool startMinimized;
 
   @override
   State<DoorbellApp> createState() => _DoorbellAppState();
@@ -80,6 +84,9 @@ class _DoorbellAppState extends State<DoorbellApp> {
       _openLive(headline: '${event.trigger.label} at the door');
     });
     unawaited(_controller.start());
+    if (widget.startMinimized) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _goToBackground());
+    }
   }
 
   @override
@@ -107,6 +114,24 @@ class _DoorbellAppState extends State<DoorbellApp> {
       ),
     );
     _liveOpen = false;
+  }
+
+  /// Gets out of the way at login.
+  ///
+  /// hide() alone is not enough. GTK maps the window when the first frame is
+  /// rendered, and some window managers ignore the hide entirely, so the
+  /// result is verified and minimise is used as the fallback.
+  Future<void> _goToBackground() async {
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await windowManager.hide();
+      if (await windowManager.isVisible()) {
+        await windowManager.show();
+        await windowManager.minimize();
+      }
+    } catch (_) {
+      // Never fail startup over window placement; it still polls either way.
+    }
   }
 
   /// Brings the window in front of whatever the user was doing. On a door
