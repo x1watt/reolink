@@ -33,6 +33,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   late final TalkSession _talk;
   late bool _useMain = widget.settings.useMainStream;
   bool _muted = false;
+  String? _streamError;
 
   @override
   void initState() {
@@ -54,14 +55,35 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
   Future<void> _openStream() async {
     final native = _player.platform;
     if (native is NativePlayer) {
-      // TCP avoids UDP packet loss on WiFi, and the low-latency profile stops
-      // mpv from buffering ahead.
-      await native.setProperty('rtsp-transport', 'tcp');
-      await native.setProperty('profile', 'low-latency');
-      await native.setProperty('cache', 'no');
-      await native.setProperty('untimed', 'yes');
+      // TCP avoids UDP packet loss on WiFi, and disabling the cache keeps the
+      // picture close to real time. A door conversation is useless several
+      // seconds late.
+      //
+      // Each option is set independently: libmpv rejects unknown properties by
+      // throwing, and one unsupported option must not stop the stream from
+      // opening at all.
+      for (final entry in const {
+        'rtsp-transport': 'tcp',
+        'cache': 'no',
+        'cache-secs': '0',
+        'demuxer-readahead-secs': '0',
+        'hr-seek-framedrop': 'no',
+      }.entries) {
+        try {
+          await native.setProperty(entry.key, entry.value);
+        } catch (e) {
+          debugPrint('mpv option ${entry.key} rejected: $e');
+        }
+      }
     }
-    await _player.open(Media(widget.config.rtspUrl(main: _useMain)));
+    final url = widget.config.rtspUrl(main: _useMain);
+    debugPrint('opening $url');
+    try {
+      await _player.open(Media(url));
+    } catch (e) {
+      debugPrint('failed to open stream: $e');
+      if (mounted) setState(() => _streamError = '$e');
+    }
   }
 
   Future<void> _toggleStream() async {
@@ -91,11 +113,20 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
         children: [
           Expanded(
             child: Center(
-              child: Video(
-                controller: _video,
-                controls: NoVideoControls,
-                fit: BoxFit.contain,
-              ),
+              child: _streamError != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Could not open the stream:\n$_streamError',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    )
+                  : Video(
+                      controller: _video,
+                      controls: NoVideoControls,
+                      fit: BoxFit.contain,
+                    ),
             ),
           ),
           _controls(theme),
@@ -106,7 +137,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
   Widget _controls(ThemeData theme) {
     return Container(
-      color: theme.colorScheme.surface,
+      color: Colors.black,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: AnimatedBuilder(
         animation: _talk,

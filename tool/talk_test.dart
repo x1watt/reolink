@@ -83,8 +83,9 @@ Future<void> main(List<String> args) async {
         offset += frameBytes;
         sent++;
       }
-      if (offset < bytes.length)
+      if (offset < bytes.length) {
         pending.add(Uint8List.sublistView(bytes, offset));
+      }
     });
     await Future<void>.delayed(Duration(seconds: seconds));
     await sub.cancel();

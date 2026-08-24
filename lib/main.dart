@@ -119,15 +119,9 @@ class _DoorbellAppState extends State<DoorbellApp> {
       title: 'Reolink doorbell',
       navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF2E7D32),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF2E7D32),
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
+      theme: _blackTheme,
+      darkTheme: _blackTheme,
+      themeMode: ThemeMode.dark,
       home: HomeScreen(
         controller: _controller,
         settings: widget.settings,
@@ -136,3 +130,66 @@ class _DoorbellAppState extends State<DoorbellApp> {
     );
   }
 }
+
+/// Black on purpose: this window can be thrown in front of you at night, and
+/// a bright surface around a door camera is unpleasant. The camera picture
+/// stays the only bright thing on screen.
+final ThemeData _blackTheme = () {
+  const scheme = ColorScheme.dark(
+    primary: Color(0xFFE6E6E6),
+    onPrimary: Color(0xFF0A0A0A),
+    secondary: Color(0xFFB0B0B0),
+    onSecondary: Color(0xFF0A0A0A),
+    surface: Color(0xFF0E0E0E),
+    onSurface: Color(0xFFE6E6E6),
+    surfaceContainerHighest: Color(0xFF1A1A1A),
+    error: Color(0xFFFF6B6B),
+    onError: Color(0xFF1A0000),
+    errorContainer: Color(0xFF8B0000),
+    onErrorContainer: Color(0xFFFFE6E6),
+    outline: Color(0xFF3A3A3A),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: Colors.black,
+    canvasColor: Colors.black,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.black,
+      foregroundColor: Color(0xFFE6E6E6),
+      elevation: 0,
+    ),
+    cardTheme: const CardThemeData(
+      color: Color(0xFF121212),
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+        side: BorderSide(color: Color(0xFF2A2A2A)),
+      ),
+    ),
+    chipTheme: const ChipThemeData(
+      backgroundColor: Color(0xFF161616),
+      side: BorderSide(color: Color(0xFF2A2A2A)),
+    ),
+    dividerColor: const Color(0xFF2A2A2A),
+    sliderTheme: const SliderThemeData(
+      activeTrackColor: Color(0xFFE6E6E6),
+      thumbColor: Color(0xFFE6E6E6),
+      inactiveTrackColor: Color(0xFF2A2A2A),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected)
+            ? const Color(0xFF0A0A0A)
+            : const Color(0xFF8A8A8A),
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected)
+            ? const Color(0xFFE6E6E6)
+            : const Color(0xFF1A1A1A),
+      ),
+    ),
+  );
+}();
