@@ -71,7 +71,7 @@ write_desktop "${DESKTOP_FILE}" ""
 
 if [[ "${1:-}" != "--no-auto" ]]; then
   mkdir -p "${AUTOSTART_DIR}"
-  write_desktop "${AUTOSTART_FILE}" " --start-minimized"
+  write_desktop "${AUTOSTART_FILE}" " --start-minimized --debug-api"
   # Some desktops honour these; harmless elsewhere.
   cat >> "${AUTOSTART_FILE}" <<DESKTOP
 X-GNOME-Autostart-enabled=true
@@ -79,6 +79,7 @@ X-GNOME-Autostart-Delay=8
 DESKTOP
   echo "Autostart enabled: ${AUTOSTART_FILE}"
   echo "It starts minimised and raises itself when the bell rings."
+  echo "Debug/control API on http://127.0.0.1:8787 (see doc/debug-api.md)."
 fi
 
 command -v update-desktop-database >/dev/null && \
