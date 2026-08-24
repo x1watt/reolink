@@ -1,0 +1,7 @@
+# reobell XPRS bridge — camera-side config. Edit on the SD card; no reflash.
+USER=admin
+PASSWORD=CHANGE_ME          # the camera's admin password
+CALLSIGN=X4DOOR             # XPRS sender callsign (X4 = automated device)
+MESSAGE=Someone at the front door
+BCAST=                      # extra broadcast addrs (space-separated), e.g. 192.168.178.255; blank = built-in defaults
+POLL=1                      # seconds between event polls

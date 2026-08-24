@@ -18,3 +18,4 @@ config.local.json
 
 # Decompressed firmware (large; reproduce with tool/fw_unpack.sh)
 cameras/D340W/firmware/unpacked/
+cameras/D340W/firmware/modified/
