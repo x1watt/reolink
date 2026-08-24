@@ -1,0 +1,98 @@
+# Reolink Video Doorbell WiFi (D340W) — LAN capabilities
+
+Probed 2026-08-24 against 192.168.178.142.
+
+| Field | Value |
+|-------|-------|
+| model | Reolink Video Doorbell WiFi |
+| itemNo | D340W |
+| hardVer | DB_566128M5MP_W |
+| firmVer | v3.0.0.4662_2508071282 |
+| exactType | WIFI_SOLO_IPC, type BELL |
+| name | Front door |
+| channels | 1 |
+| MAC | 94:b3:f7:6c:d9:c9 |
+
+Enabled ports: HTTP 80, RTSP 554, RTMP 1935, ONVIF 8000, Baichuan 9000.
+HTTPS disabled.
+
+## 1. Auth — HTTP API
+
+    POST http://<ip>/cgi-bin/api.cgi?cmd=Login
+    [{"cmd":"Login","action":0,"param":{"User":{
+        "Version":"0","userName":"admin","password":"..."}}}]
+
+Returns `value.Token.name` plus `leaseTime` (seconds). Every later call needs
+`?cmd=X&token=<token>`. Renew before the lease expires.
+
+## 2. Ring detection — `GetEvents`
+
+    POST /cgi-bin/api.cgi?cmd=GetEvents&token=<t>
+    [{"cmd":"GetEvents","action":0,"param":{"channel":0}}]
+
+Response carries exactly what we need:
+
+    "visitor": { "alarm_state": 0, "support": 1 }      <-- doorbell button
+    "md":      { "alarm_state": 0, "support": 1 }      <-- motion
+    "ai": { "people": {...}, "vehicle": {...}, "dog_cat": {...} }
+
+`visitor.alarm_state` flips to 1 while the button is pressed. This is the ring
+signal. One request returns all of it, so a single poll covers ring + motion +
+AI.
+
+## 3. Why not ONVIF events
+
+ONVIF on port 8000 authenticates fine (WS-UsernameToken, PasswordDigest,
+SHA1 over nonce+created+password) and `CreatePullPointSubscription` works.
+But `GetEventProperties` reports `FixedTopicSet=true` with only:
+
+- `tns1:VideoSource/MotionAlarm`
+- `tns1:VideoSource/ImageTooDark/ImagingService`
+- `tns1:RuleEngine/CellMotionDetector/Motion`
+- `tns1:Media/ProfileChanged`, `tns1:Media/ConfigurationChanged`
+
+**No visitor/doorbell topic.** So ONVIF cannot deliver the button press. Ring
+detection has to come from polling `GetEvents`, or from the proprietary
+Baichuan push on port 9000.
+
+## 4. Video + audio in — RTSP
+
+    rtsp://<ip>:554/Preview_01_main    2560x1920 h264 High @20fps, 4096 kbps
+    rtsp://<ip>:554/Preview_01_sub      640x480  h264 High @10fps,  256 kbps
+
+Both carry audio: `MPEG4-GENERIC/16000`, AAC-hbr, config=1408 (AAC-LC 16 kHz
+mono). Digest auth on DESCRIBE.
+
+Use the substream for the instant popup (fast to open, low bandwidth), and
+offer a switch to mainstream.
+
+## 5. Talk back — ONVIF RTSP backchannel
+
+This is the important one. Send this header on DESCRIBE:
+
+    Require: www.onvif.org/ver20/backchannel
+
+and the SDP grows a third media section:
+
+    m=audio 0 RTP/AVP 0
+    a=control:track3
+    a=rtpmap:0 PCMU/8000
+    a=sendonly
+
+So two-way audio is reachable with **standard RTSP** — G.711 µ-law, 8 kHz,
+mono, sent as RTP payload type 0 on track3. No need to reverse engineer the
+proprietary Baichuan protocol on port 9000.
+
+`GetAbility` also reports `talk: {permit:4, ver:1}`.
+
+## 6. Consequences for the app
+
+- Playback: a normal RTSP player can show the stream, but no Flutter player
+  package can *send* audio. So the talk path needs our own small Dart RTSP
+  client that does DESCRIBE (with the backchannel Require header), SETUP of
+  track3 only, PLAY, then streams µ-law RTP from the microphone.
+- µ-law encoding is a 16-bit-PCM to 8-bit table lookup, trivial in Dart.
+- Discovery cannot rely on WS-Discovery: the doorbell never answered a UDP
+  3702 multicast probe, even with ONVIF enabled. Use last-known-IP first,
+  then a subnet sweep of port 9000/80 confirmed by an unauthenticated
+  `GetDevInfo` returning `rspCode -6`.
