@@ -87,13 +87,21 @@ class Settings extends ChangeNotifier {
   int get clipPostSeconds => _get<int>('clipPostSeconds', 5);
   Future<void> setClipPostSeconds(int v) => _set('clipPostSeconds', v);
 
+  /// Keep a continuous rolling recording of the substream so a ring clip can
+  /// include the seconds *before* the press. Off by default: it holds an RTSP
+  /// connection to the doorbell 24/7, which is extra load and contends with the
+  /// live view. With it off, a ring still saves a clip — just from the press
+  /// onward.
+  bool get preBufferEnabled => _get<bool>('preBufferEnabled', false);
+  Future<void> setPreBufferEnabled(bool v) => _set('preBufferEnabled', v);
+
   /// Empty means the default under the user's videos/pictures directory.
   String get captureDir => _get<String>('captureDir', '');
   Future<void> setCaptureDir(String v) => _set('captureDir', v);
 
   /// Main stream is 2560x1920; the substream opens faster and is enough for a
   /// door popup.
-  bool get useMainStream => _get<bool>('useMainStream', false);
+  bool get useMainStream => _get<bool>('useMainStream', true);
   Future<void> setUseMainStream(bool v) => _set('useMainStream', v);
 
   /// Whether the microphone starts live when the live view opens. Off by

@@ -143,9 +143,12 @@ class AppController extends ChangeNotifier {
 
     _config = located;
     await credentials.save(located);
-    // Keep a rolling recording of the substream so a ring clip can include the
-    // seconds before the button was pressed.
-    unawaited(_preBuffer.start(located.rtspUrl()));
+    // Optional rolling recording so a ring clip can include the seconds before
+    // the press. Off by default — it would hold a constant RTSP connection to
+    // the doorbell and contend with the live view.
+    if (settings.preBufferEnabled) {
+      unawaited(_preBuffer.start(located.rtspUrl()));
+    }
     final api = ReolinkApi(located);
     _api = api;
     try {
@@ -332,7 +335,9 @@ class AppController extends ChangeNotifier {
     path ??= await store.recordClip(
       at: event.at,
       trigger: event.trigger.name,
-      rtspUrl: config.rtspUrl(main: settings.useMainStream),
+      // Record from the substream: light on the doorbell and it does not fight
+      // the (HD) live view that pops up on the same ring.
+      rtspUrl: config.rtspUrl(main: false),
       seconds: settings.clipPreSeconds + settings.clipPostSeconds,
     );
     if (path == null) {

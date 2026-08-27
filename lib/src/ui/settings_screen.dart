@@ -160,6 +160,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 '${s.clipSeconds} seconds, needs ffmpeg installed',
               ),
             ),
+            SwitchListTile(
+              value: s.preBufferEnabled,
+              onChanged: s.setPreBufferEnabled,
+              title: const Text('Keep footage from before the ring'),
+              subtitle: const Text(
+                'Rolling pre-recording so a clip includes the approach. Off by '
+                'default: it holds a constant connection to the doorbell.',
+              ),
+            ),
             Slider(
               value: s.clipSeconds.toDouble(),
               min: 5,
@@ -258,9 +267,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
               value: s.useMainStream,
               onChanged: s.setUseMainStream,
-              title: const Text('Open the main stream'),
+              title: const Text('Open in high definition'),
               subtitle: const Text(
-                '2560x1920 instead of 640x480. Slower to appear.',
+                'Main stream 2560x1920 (default). Turn off for the faster, '
+                'lighter 640x480 substream.',
               ),
             ),
             SwitchListTile(
