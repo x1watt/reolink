@@ -34,6 +34,12 @@ class _FacesScreenState extends State<FacesScreen> {
   bool _loading = true;
   bool _busy = false;
 
+  /// Active tag filter: null = all groups, [_kUntagged] = only untagged people,
+  /// otherwise a specific tag. Capitalised so it can never equal a real
+  /// (lower-cased) tag.
+  static const String _kUntagged = 'Untagged';
+  String? _tagFilter;
+
   @override
   void initState() {
     super.initState();
@@ -195,7 +201,7 @@ class _FacesScreenState extends State<FacesScreen> {
                   if (_people.isEmpty)
                     const _EmptyHint('No one labeled yet.')
                   else
-                    ..._people.map(_personTile),
+                    ..._peopleGroups(),
                 ],
               ),
             ),
@@ -232,6 +238,82 @@ class _FacesScreenState extends State<FacesScreen> {
         );
       },
     );
+  }
+
+  /// Groups labeled people by tag, plus an "Untagged" group. A person with
+  /// several tags appears under each. Returns tag -> people, ordered with named
+  /// tags first (alphabetical) and Untagged last.
+  Map<String, List<String>> _groupedPeople() {
+    final groups = <String, List<String>>{};
+    for (final p in _people) {
+      final tags = _store.tagsFor(p);
+      if (tags.isEmpty) {
+        groups.putIfAbsent(_kUntagged, () => []).add(p);
+      } else {
+        for (final t in tags) {
+          groups.putIfAbsent(t, () => []).add(p);
+        }
+      }
+    }
+    return groups;
+  }
+
+  List<Widget> _peopleGroups() {
+    final groups = _groupedPeople();
+    final tags = groups.keys.where((k) => k != _kUntagged).toList()..sort();
+    final ordered = [...tags, if (groups.containsKey(_kUntagged)) _kUntagged];
+
+    // Filter chips: All + each tag + Untagged (only worth showing once tags
+    // exist; before that everyone is simply untagged).
+    final widgets = <Widget>[];
+    if (tags.isNotEmpty) {
+      widgets.add(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilterChip(
+              label: const Text('All'),
+              selected: _tagFilter == null,
+              onSelected: (_) => setState(() => _tagFilter = null),
+            ),
+            for (final t in ordered)
+              FilterChip(
+                label: Text('$t (${groups[t]!.length})'),
+                selected: _tagFilter == t,
+                onSelected: (on) =>
+                    setState(() => _tagFilter = on ? t : null),
+              ),
+          ],
+        ),
+      );
+      widgets.add(const SizedBox(height: 8));
+    }
+
+    final shown = _tagFilter == null
+        ? ordered
+        : ordered.where((k) => k == _tagFilter).toList();
+
+    for (final key in shown) {
+      final people = groups[key]!;
+      final label = key == _kUntagged ? 'Untagged' : key;
+      widgets.add(
+        Card(
+          child: ExpansionTile(
+            key: PageStorageKey('group/$key/${_tagFilter ?? 'all'}'),
+            initiallyExpanded: _tagFilter == key || shown.length == 1,
+            leading: Icon(
+              key == _kUntagged ? Icons.label_off_outlined : Icons.label,
+            ),
+            title: Text('$label · ${people.length} '
+                '${people.length == 1 ? 'person' : 'people'}'),
+            childrenPadding: const EdgeInsets.symmetric(horizontal: 8),
+            children: [for (final p in people) _personTile(p)],
+          ),
+        ),
+      );
+    }
+    return widgets;
   }
 
   Widget _personTile(String person) {
