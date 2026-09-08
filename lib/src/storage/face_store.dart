@@ -121,18 +121,28 @@ class FaceStore {
     return cleaned;
   }
 
-  /// Writes a detected face crop into `_inbox/` and records its embedding.
+  /// The full-frame companion path for a crop (`<name>.jpg` -> `<name>.full.jpg`).
+  String _fullPathFor(String cropPath) =>
+      '${cropPath.substring(0, cropPath.length - 4)}.full.jpg';
+
+  /// Writes a detected face crop into `_inbox/` and records its embedding. When
+  /// [fullJpeg] is given, the whole camera frame is stored alongside the crop
+  /// as `<name>.full.jpg` so the gallery can show the complete picture.
   Future<File> saveToInbox(
     FaceHit hit,
     String trigger,
     DateTime at, {
     required int index,
     String? source,
+    Uint8List? fullJpeg,
   }) async {
     final base = await facesDir();
     final name = '${_stamp(at)}-$trigger-$index.jpg';
     final file = File('${base.path}/$kInboxFolder/$name');
     await file.writeAsBytes(hit.cropJpeg, flush: true);
+    if (fullJpeg != null) {
+      await File(_fullPathFor(file.path)).writeAsBytes(fullJpeg, flush: true);
+    }
     _index['$kInboxFolder/$name'] = _Rec(
       embedding: hit.embedding,
       source: source,
@@ -140,6 +150,12 @@ class FaceStore {
     );
     await _saveIndex();
     return file;
+  }
+
+  /// The stored full-frame photo for a crop, or null if none was kept.
+  Future<File?> fullFor(String cropPath) async {
+    final f = File(_fullPathFor(cropPath));
+    return await f.exists() ? f : null;
   }
 
   /// Moves a crop into `faces/<label>/`, creating the person folder. Used both
@@ -155,6 +171,12 @@ class FaceStore {
     final name = cropPath.split(Platform.pathSeparator).last;
     final dest = File('${destDir.path}/$name');
     await src.rename(dest.path);
+    // Carry the full-frame companion along so the person folder keeps the
+    // complete picture, not just the face.
+    final srcFull = File(_fullPathFor(src.path));
+    if (await srcFull.exists()) {
+      await srcFull.rename(_fullPathFor(dest.path));
+    }
 
     final oldKey = _rel(base, src);
     final rec = _index.remove(oldKey) ?? _Rec(embedding: Float32List(0));
@@ -168,6 +190,8 @@ class FaceStore {
     final f = File(cropPath);
     final key = _rel(base, f);
     if (await f.exists()) await f.delete();
+    final full = File(_fullPathFor(cropPath));
+    if (await full.exists()) await full.delete();
     _index.remove(key);
     await _saveIndex();
   }
@@ -225,7 +249,11 @@ class FaceStore {
     if (!await d.exists()) return [];
     final out = <File>[];
     await for (final e in d.list()) {
-      if (e is File && e.path.toLowerCase().endsWith('.jpg')) out.add(e);
+      final p = e.path.toLowerCase();
+      // Skip the full-frame companions; only face crops are listed/embedded.
+      if (e is File && p.endsWith('.jpg') && !p.endsWith('.full.jpg')) {
+        out.add(e);
+      }
     }
     out.sort((a, b) => b.path.compareTo(a.path)); // newest first (stamped names)
     return out;

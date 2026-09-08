@@ -388,6 +388,7 @@ class AppController extends ChangeNotifier {
           event.at,
           index: i++,
           source: source,
+          fullJpeg: jpeg,
         );
         final m = faceStore.classify(hit.embedding, settings.faceMatchThreshold);
         if (m != null && (best == null || m.score > best.score)) best = m;
@@ -517,6 +518,7 @@ class AppController extends ChangeNotifier {
           DateTime.now(),
           index: i++,
           source: path,
+          fullJpeg: bytes,
         );
         final m = faceStore.classify(h.embedding, settings.faceMatchThreshold);
         results.add({

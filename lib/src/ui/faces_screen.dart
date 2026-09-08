@@ -100,12 +100,15 @@ class _FacesScreenState extends State<FacesScreen> {
 
   Future<void> _openCrop(File crop) async {
     final suggestion = _suggestions[crop.path];
+    final full = await _store.fullFor(crop.path);
+    if (!mounted) return;
     final action = await showModalBottomSheet<_SheetResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _LabelSheet(
         crop: crop,
+        full: full,
         people: _people,
         suggestion: suggestion,
       ),
@@ -291,10 +294,12 @@ class _LabelSheet extends StatefulWidget {
   const _LabelSheet({
     required this.crop,
     required this.people,
+    this.full,
     this.suggestion,
   });
 
   final File crop;
+  final File? full;
   final List<String> people;
   final FaceMatch? suggestion;
 
@@ -328,13 +333,39 @@ class _LabelSheetState extends State<_LabelSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // The complete camera picture, with the detected face inset in the
+          // corner. Falls back to just the crop if no full frame was kept.
           Center(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: Image.file(
-                widget.crop,
-                height: 200,
-                fit: BoxFit.cover,
+              child: Stack(
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: Image.file(
+                      widget.full ?? widget.crop,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  if (widget.full != null)
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.white70, width: 2),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Image.file(
+                          widget.crop,
+                          width: 64,
+                          height: 64,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
