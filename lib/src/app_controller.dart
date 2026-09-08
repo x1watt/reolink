@@ -105,6 +105,17 @@ class AppController extends ChangeNotifier {
   }
 
   Timer? _muteTicker;
+  Timer? _reconnectTimer;
+
+  /// Retries connect() after a delay while the doorbell is unreachable, so the
+  /// app self-heals when the network returns (sleep/resume, Wi-Fi reconnect).
+  void _scheduleReconnect(DeviceConfig config) {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 15), () {
+      _addLog('Retrying connection to the doorbell...');
+      unawaited(connect(config));
+    });
+  }
 
   Future<void> connect(DeviceConfig config) async {
     await _teardown();
@@ -138,6 +149,9 @@ class AppController extends ChangeNotifier {
           : 'Doorbell not confirmed: $why';
       if (why != null) _addLog('Identity check failed: $why');
       notifyListeners();
+      // Keep trying: the network may be down (sleep/resume, Wi-Fi dropped) and
+      // will come back. Without this the app would sit dead until restarted.
+      _scheduleReconnect(config);
       return;
     }
 
@@ -176,6 +190,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     });
     poller.start();
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
   }
 
   Future<void> _rediscover() async {
@@ -402,6 +418,8 @@ class AppController extends ChangeNotifier {
   Future<void> _teardown() async {
     _muteTicker?.cancel();
     _muteTicker = null;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     await _preBuffer.stop();
     await _poller?.dispose();
     _poller = null;

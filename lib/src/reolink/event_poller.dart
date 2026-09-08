@@ -69,6 +69,7 @@ class EventPoller {
   bool _inFlight = false;
   final Map<DoorbellTrigger, bool> _previous = {};
   int _consecutiveErrors = 0;
+  bool _recovering = false;
 
   /// Called when polling keeps failing, so the app can re-run discovery.
   Future<void> Function()? onLost;
@@ -118,18 +119,26 @@ class EventPoller {
     } catch (e) {
       _consecutiveErrors++;
       _states.add(PollerState(PollerStatus.error, message: '$e'));
-      // A handful of misses is normal on WiFi. Only re-discover when the
-      // camera has really gone, which is what a DHCP change looks like.
-      if (_consecutiveErrors == 8) {
-        final handler = onLost;
-        if (handler != null) {
-          _states.add(
-            const PollerState(
-              PollerStatus.searching,
-              message: 'Lost the doorbell, searching the LAN',
-            ),
-          );
+      // A handful of misses is normal on WiFi. Once the camera has really gone
+      // (DHCP change, Wi-Fi drop, sleep/resume), re-discover — and keep trying
+      // every 8 failures, not just once, so a first failed attempt does not
+      // leave the app stuck forever.
+      final handler = onLost;
+      if (handler != null &&
+          !_recovering &&
+          _consecutiveErrors >= 8 &&
+          _consecutiveErrors % 8 == 0) {
+        _recovering = true;
+        _states.add(
+          const PollerState(
+            PollerStatus.searching,
+            message: 'Lost the doorbell, searching the LAN',
+          ),
+        );
+        try {
           await handler();
+        } finally {
+          _recovering = false;
         }
       }
     } finally {
