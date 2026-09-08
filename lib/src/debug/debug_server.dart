@@ -139,8 +139,41 @@ class DebugServer {
       case 'GET /faces':
         return _json(req, {
           'ok': true,
-          'people': await controller.faceStore.summary(),
+          'summary': await controller.faceStore.summary(),
+          'people': await controller.faceStore.peopleDetail(),
         });
+
+      case 'POST /faces/tag':
+        final person = req.uri.queryParameters['person'];
+        if (person == null || person.isEmpty) {
+          return _json(req, {
+            'ok': false,
+            'error': 'person query param required',
+          }, status: 400);
+        }
+        final add = req.uri.queryParameters['add'];
+        final remove = req.uri.queryParameters['remove'];
+        if (add != null && add.isNotEmpty) {
+          await controller.faceStore.addTag(person, add);
+        }
+        if (remove != null && remove.isNotEmpty) {
+          await controller.faceStore.removeTag(person, remove);
+        }
+        return _json(req, {
+          'ok': true,
+          'tags': controller.faceStore.tagsFor(person),
+        });
+
+      case 'POST /faces/discard':
+        final p = req.uri.queryParameters['path'];
+        if (p == null || p.isEmpty) {
+          return _json(req, {
+            'ok': false,
+            'error': 'path query param required',
+          }, status: 400);
+        }
+        final trashed = await controller.faceStore.discardCrop(p);
+        return _json(req, {'ok': true, 'trashed': trashed});
 
       case 'POST /faces/reindex':
         final n = await controller.faceStore.reindex();
@@ -189,6 +222,8 @@ class DebugServer {
             'GET /faces',
             'POST /faces/reindex',
             'POST /faces/analyze?path=<jpg>',
+            'POST /faces/tag?person=<name>&add=<tag>&remove=<tag>',
+            'POST /faces/discard?path=<jpg>',
             'POST /ring',
             'POST /trigger?type=motion|person|visitor',
             'POST /seen',

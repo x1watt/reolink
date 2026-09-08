@@ -93,9 +93,25 @@ class _FacesScreenState extends State<FacesScreen> {
     await _load();
   }
 
-  Future<void> _delete(File crop) async {
-    await _store.deleteCrop(crop.path);
+  /// Discards an irrelevant crop (kept in _trash), with an undo.
+  Future<void> _discard(File crop) async {
+    final trashed = await _store.discardCrop(crop.path);
     await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Face discarded'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              await _store.restoreCrop(trashed);
+              await _load();
+            },
+          ),
+        ),
+      );
   }
 
   Future<void> _openCrop(File crop) async {
@@ -115,7 +131,7 @@ class _FacesScreenState extends State<FacesScreen> {
     );
     if (action == null) return;
     if (action.delete) {
-      await _delete(crop);
+      await _discard(crop);
     } else if (action.label != null && action.label!.isNotEmpty) {
       await _assign(crop, action.label!);
     }
@@ -161,7 +177,12 @@ class _FacesScreenState extends State<FacesScreen> {
                       ),
                     ),
                   _sectionTitle(context, 'Needs a name', _inbox.length),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
+                  if (_inbox.isNotEmpty)
+                    const _EmptyHint(
+                      'Tap to label · long-press to discard an irrelevant face.',
+                    ),
+                  const SizedBox(height: 4),
                   if (_inbox.isEmpty)
                     const _EmptyHint(
                       'No unlabeled faces. New callers will appear here.',
@@ -207,19 +228,58 @@ class _FacesScreenState extends State<FacesScreen> {
           crop: crop,
           suggestion: s,
           onTap: () => _openCrop(crop),
+          onLongPress: () => _discard(crop),
         );
       },
     );
   }
 
   Widget _personTile(String person) {
+    final tags = _store.tagsFor(person);
     return Card(
       child: ExpansionTile(
         leading: const CircleAvatar(child: Icon(Icons.person)),
         title: Text(person),
-        subtitle: Text('${_counts[person] ?? 0} photo(s)'),
+        subtitle: Text(
+          '${_counts[person] ?? 0} photo(s)'
+          '${tags.isEmpty ? '' : ' · ${tags.join(', ')}'}',
+        ),
         childrenPadding: const EdgeInsets.all(12),
         children: [
+          Row(
+            children: [
+              Text('Tags', style: Theme.of(context).textTheme.labelLarge),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () => _editTag(person),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add tag'),
+              ),
+            ],
+          ),
+          if (tags.isEmpty)
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: 4),
+                child: Text('No tags yet (e.g. family, neighbours).'),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final t in tags)
+                  Chip(
+                    label: Text(t),
+                    onDeleted: () async {
+                      await _store.removeTag(person, t);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+              ],
+            ),
+          const Divider(),
           FutureBuilder<List<File>>(
             future: _store.cropsFor(person),
             builder: (context, snap) {
@@ -237,19 +297,89 @@ class _FacesScreenState extends State<FacesScreen> {
       ),
     );
   }
+
+  Future<void> _editTag(String person) async {
+    final controller = TextEditingController();
+    final existing = _store.allTags();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Tag $person'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'New tag',
+                hintText: 'family, neighbours, friends…',
+              ),
+              onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+            ),
+            if (existing.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Existing',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final t in existing)
+                    ActionChip(
+                      label: Text(t),
+                      onPressed: () => Navigator.of(ctx).pop(t),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (picked != null && picked.isNotEmpty) {
+      await _store.addTag(person, picked);
+      if (mounted) setState(() {});
+    }
+  }
 }
 
 class _FaceTile extends StatelessWidget {
-  const _FaceTile({required this.crop, required this.onTap, this.suggestion});
+  const _FaceTile({
+    required this.crop,
+    required this.onTap,
+    this.onLongPress,
+    this.suggestion,
+  });
 
   final File crop;
   final FaceMatch? suggestion;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(10),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
@@ -428,8 +558,8 @@ class _LabelSheetState extends State<_LabelSheet> {
                 onPressed: () => Navigator.of(
                   context,
                 ).pop(const _SheetResult(delete: true)),
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Not a face'),
+                icon: const Icon(Icons.block),
+                label: const Text('Discard'),
               ),
             ],
           ),

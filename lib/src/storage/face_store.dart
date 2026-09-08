@@ -9,6 +9,13 @@ import '../ml/face_service.dart';
 /// Folder name for faces that have been detected but not yet labeled.
 const String kInboxFolder = '_inbox';
 
+/// Folder holding discarded (irrelevant) crops. Kept rather than hard-deleted
+/// so a discard is recoverable.
+const String kTrashFolder = '_trash';
+
+/// Folder names that are not people.
+const Set<String> kReservedFolders = {kInboxFolder, kTrashFolder};
+
 /// A recognized person and how confident the match is (cosine, -1..1).
 class FaceMatch {
   const FaceMatch(this.label, this.score);
@@ -57,6 +64,10 @@ class FaceStore {
   final Map<String, _Rec> _index = {}; // key: relative path under faces/
   bool _indexLoaded = false;
 
+  // Per-person tags (e.g. family, neighbours), person name -> tag list.
+  final Map<String, List<String>> _tags = {};
+  bool _tagsLoaded = false;
+
   Future<Directory> facesDir() async {
     final cached = _dir;
     if (cached != null) return cached;
@@ -71,7 +82,40 @@ class FaceStore {
     await Directory('${base.path}/$kInboxFolder').create(recursive: true);
     _dir = base;
     await _loadIndex();
+    await _loadTags();
     return base;
+  }
+
+  File _tagsFile(Directory base) => File('${base.path}/people_meta.json');
+
+  Future<void> _loadTags() async {
+    if (_tagsLoaded) return;
+    _tagsLoaded = true;
+    final base = _dir;
+    if (base == null) return;
+    final f = _tagsFile(base);
+    if (!await f.exists()) return;
+    try {
+      final map = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      _tags.clear();
+      map.forEach((person, v) {
+        final tags = (v as Map<String, dynamic>)['tags'];
+        if (tags is List) {
+          _tags[person] = tags.map((e) => '$e').toList();
+        }
+      });
+    } catch (_) {
+      // Missing/corrupt tag metadata is not fatal.
+    }
+  }
+
+  Future<void> _saveTags() async {
+    final base = await facesDir();
+    final out = <String, dynamic>{};
+    _tags.forEach((person, tags) {
+      if (tags.isNotEmpty) out[person] = {'tags': tags};
+    });
+    await _tagsFile(base).writeAsString(jsonEncode(out), flush: true);
   }
 
   File _indexFile(Directory base) => File('${base.path}/index.json');
@@ -158,8 +202,31 @@ class FaceStore {
     return await f.exists() ? f : null;
   }
 
+  /// Prepends a `YYYYMMDD-HHMMSS` stamp to [name] unless it already carries one,
+  /// so every person-folder file is timestamped for later statistics.
+  String _ensureStamped(String name, DateTime when) {
+    if (RegExp(r'\d{8}-\d{6}').hasMatch(name)) return name;
+    return '${_stamp(when)}-$name';
+  }
+
+  /// Picks a non-colliding path in [dir] for [name].
+  Future<File> _uniqueIn(Directory dir, String name) async {
+    var candidate = File('${dir.path}/$name');
+    if (!await candidate.exists()) return candidate;
+    final dot = name.lastIndexOf('.');
+    final stem = dot < 0 ? name : name.substring(0, dot);
+    final ext = dot < 0 ? '' : name.substring(dot);
+    var i = 1;
+    while (await candidate.exists()) {
+      candidate = File('${dir.path}/$stem-$i$ext');
+      i++;
+    }
+    return candidate;
+  }
+
   /// Moves a crop into `faces/<label>/`, creating the person folder. Used both
   /// when the user labels a face and when a confident auto-match is confirmed.
+  /// The destination filename always carries the sighting timestamp.
   Future<void> assign(String cropPath, String label) async {
     final base = await facesDir();
     final person = sanitizeLabel(label);
@@ -168,8 +235,12 @@ class FaceStore {
     if (!await src.exists()) return;
     final destDir = Directory('${base.path}/$person');
     await destDir.create(recursive: true);
-    final name = cropPath.split(Platform.pathSeparator).last;
-    final dest = File('${destDir.path}/$name');
+
+    final oldKey = _rel(base, src);
+    final rec = _index.remove(oldKey) ?? _Rec(embedding: Float32List(0));
+    final when = rec.at ?? await src.lastModified();
+    final origName = cropPath.split(Platform.pathSeparator).last;
+    final dest = await _uniqueIn(destDir, _ensureStamped(origName, when));
     await src.rename(dest.path);
     // Carry the full-frame companion along so the person folder keeps the
     // complete picture, not just the face.
@@ -178,22 +249,93 @@ class FaceStore {
       await srcFull.rename(_fullPathFor(dest.path));
     }
 
-    final oldKey = _rel(base, src);
-    final rec = _index.remove(oldKey) ?? _Rec(embedding: Float32List(0));
     rec.label = person;
     _index[_rel(base, dest)] = rec;
     await _saveIndex();
   }
 
-  Future<void> deleteCrop(String cropPath) async {
+  /// Discards an irrelevant crop by moving it (and its full frame) into
+  /// `_trash/` rather than deleting it, so it can be restored. Removes it from
+  /// the recognizer. Returns the crop's new path in the trash.
+  Future<String> discardCrop(String cropPath) async {
     final base = await facesDir();
-    final f = File(cropPath);
-    final key = _rel(base, f);
-    if (await f.exists()) await f.delete();
-    final full = File(_fullPathFor(cropPath));
-    if (await full.exists()) await full.delete();
-    _index.remove(key);
+    final trash = Directory('${base.path}/$kTrashFolder');
+    await trash.create(recursive: true);
+    final src = File(cropPath);
+    final origName = cropPath.split(Platform.pathSeparator).last;
+    final dest = await _uniqueIn(trash, origName);
+    if (await src.exists()) await src.rename(dest.path);
+    final srcFull = File(_fullPathFor(cropPath));
+    if (await srcFull.exists()) {
+      await srcFull.rename(_fullPathFor(dest.path));
+    }
+    _index.remove(_rel(base, src));
     await _saveIndex();
+    return dest.path;
+  }
+
+  /// Restores a discarded crop back to the inbox and re-embeds it.
+  Future<void> restoreCrop(String trashedPath) async {
+    final base = await facesDir();
+    final inbox = Directory('${base.path}/$kInboxFolder');
+    await inbox.create(recursive: true);
+    final src = File(trashedPath);
+    if (!await src.exists()) return;
+    final name = trashedPath.split(Platform.pathSeparator).last;
+    final dest = await _uniqueIn(inbox, name);
+    await src.rename(dest.path);
+    final srcFull = File(_fullPathFor(trashedPath));
+    if (await srcFull.exists()) {
+      await srcFull.rename(_fullPathFor(dest.path));
+    }
+    final emb = await service.embedCrop(await dest.readAsBytes());
+    if (emb != null) {
+      _index[_rel(base, dest)] = _Rec(embedding: emb);
+      await _saveIndex();
+    }
+  }
+
+  // ---- tags -------------------------------------------------------------
+
+  /// Tags on a person (e.g. family, neighbours), for grouping.
+  List<String> tagsFor(String person) =>
+      List.unmodifiable(_tags[person] ?? const []);
+
+  Future<void> setTags(String person, List<String> tags) async {
+    final cleaned = <String>[];
+    for (final t in tags) {
+      final s = sanitizeLabel(t).toLowerCase();
+      if (s.isNotEmpty && !cleaned.contains(s)) cleaned.add(s);
+    }
+    if (cleaned.isEmpty) {
+      _tags.remove(person);
+    } else {
+      _tags[person] = cleaned;
+    }
+    await _saveTags();
+  }
+
+  Future<void> addTag(String person, String tag) async {
+    final current = List<String>.from(_tags[person] ?? const []);
+    current.add(tag);
+    await setTags(person, current);
+  }
+
+  Future<void> removeTag(String person, String tag) async {
+    final s = sanitizeLabel(tag).toLowerCase();
+    final current = List<String>.from(_tags[person] ?? const [])
+      ..removeWhere((t) => t == s);
+    await setTags(person, current);
+  }
+
+  /// Every tag in use across all people, sorted.
+  List<String> allTags() {
+    final set = <String>{};
+    for (final list in _tags.values) {
+      set.addAll(list);
+    }
+    final out = set.toList()..sort();
+    return out;
   }
 
   /// Best matching person for an embedding, or null if none is close enough.
@@ -270,11 +412,16 @@ class FaceStore {
     await for (final e in base.list()) {
       if (e is Directory) {
         final n = e.path.split(Platform.pathSeparator).last;
-        if (n != kInboxFolder) names.add(n);
+        if (!kReservedFolders.contains(n)) names.add(n);
       }
     }
     names.sort();
     return names;
+  }
+
+  Future<List<File>> trashCrops() async {
+    final base = await facesDir();
+    return _jpgsIn(Directory('${base.path}/$kTrashFolder'));
   }
 
   Future<List<File>> cropsFor(String label) async {
@@ -282,12 +429,26 @@ class FaceStore {
     return _jpgsIn(Directory('${base.path}/${sanitizeLabel(label)}'));
   }
 
-  /// Counts per person plus the inbox size, for the debug API / UI headers.
+  /// Counts per person plus the inbox/trash sizes, for the debug API / headers.
   Future<Map<String, int>> summary() async {
     final out = <String, int>{};
     out['_inbox'] = (await inboxCrops()).length;
+    out['_trash'] = (await trashCrops()).length;
     for (final n in await personNames()) {
       out[n] = (await cropsFor(n)).length;
+    }
+    return out;
+  }
+
+  /// Per-person detail (count + tags) for the API and the Faces tab.
+  Future<List<Map<String, dynamic>>> peopleDetail() async {
+    final out = <Map<String, dynamic>>[];
+    for (final n in await personNames()) {
+      out.add({
+        'name': n,
+        'count': (await cropsFor(n)).length,
+        'tags': tagsFor(n),
+      });
     }
     return out;
   }
