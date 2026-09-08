@@ -38,6 +38,19 @@ class _FacesScreenState extends State<FacesScreen> {
   void initState() {
     super.initState();
     _load();
+    // Live-refresh when new faces are filed (e.g. someone at the door), even
+    // while this tab is off-screen in the IndexedStack.
+    widget.controller.facesRevision.addListener(_onFacesChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.facesRevision.removeListener(_onFacesChanged);
+    super.dispose();
+  }
+
+  void _onFacesChanged() {
+    if (mounted && !_loading) _load();
   }
 
   Future<void> _load() async {

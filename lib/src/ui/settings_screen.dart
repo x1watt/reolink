@@ -257,9 +257,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: s.setFaceRecognitionEnabled,
               title: const Text('Recognize visitors'),
               subtitle: const Text(
-                'Detects a face on rings and person-detections, names repeat '
-                'callers in the notification, and files each face in the Faces '
-                'tab. Runs fully on-device.',
+                'Detects a face on rings, person-detections and motion, names '
+                'repeat callers in the notification, and files each face in the '
+                'Faces tab. Frames with no face are ignored. Runs on-device.',
               ),
             ),
             if (s.faceRecognitionEnabled) ...[

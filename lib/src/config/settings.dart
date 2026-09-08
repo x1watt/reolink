@@ -135,11 +135,16 @@ class Settings extends ChangeNotifier {
   String get facesDir => _get<String>('facesDir', '');
   Future<void> setFacesDir(String v) => _set('facesDir', v);
 
-  /// Which triggers capture a face for recognition: the button press and a
-  /// detected person. Motion/vehicle/animal are ignored (too noisy / no face).
+  /// Which triggers capture a face for recognition: the button press, a
+  /// detected person, and motion. Motion is included because the camera's own
+  /// person-AI misses many real people that only trip motion — our on-device
+  /// face detector is the real filter, so a motion frame with no face saves
+  /// nothing. Vehicle/animal are left out (no human face expected).
   bool faceCaptureFor(DoorbellTrigger t) =>
       faceRecognitionEnabled &&
-      (t == DoorbellTrigger.visitor || t == DoorbellTrigger.person);
+      (t == DoorbellTrigger.visitor ||
+          t == DoorbellTrigger.person ||
+          t == DoorbellTrigger.motion);
 
   // ---- which triggers notify --------------------------------------------
 

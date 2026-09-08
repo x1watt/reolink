@@ -72,6 +72,9 @@ class AppController extends ChangeNotifier {
   final _openLiveView = StreamController<DoorbellEvent>.broadcast();
   Stream<DoorbellEvent> get openLiveView => _openLiveView.stream;
 
+  /// Bumped whenever new faces are filed, so the Faces tab can live-refresh.
+  final ValueNotifier<int> facesRevision = ValueNotifier<int>(0);
+
   DeviceConfig? get config => _config;
   DeviceInfo? get deviceInfo => _info;
   PollerStatus get status => _status;
@@ -394,6 +397,7 @@ class AppController extends ChangeNotifier {
             ? 'Recognized ${best.label} (${(best.score * 100).round()}%)'
             : '${hits.length} face(s) seen, no match',
       );
+      facesRevision.value++;
       notifyListeners();
       return _FaceOutcome(hits.length, best);
     } catch (e) {
@@ -521,6 +525,7 @@ class AppController extends ChangeNotifier {
           'embLen': h.embedding.length,
         });
       }
+      if (hits.isNotEmpty) facesRevision.value++;
       return {'ok': true, 'faces': hits.length, 'results': results};
     } catch (e) {
       return {'ok': false, 'error': '$e'};
@@ -561,6 +566,7 @@ class AppController extends ChangeNotifier {
     _teardown();
     unawaited(_faceService.dispose());
     _openLiveView.close();
+    facesRevision.dispose();
     notifier.dispose();
     super.dispose();
   }
