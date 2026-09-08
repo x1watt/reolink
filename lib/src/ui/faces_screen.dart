@@ -1,0 +1,407 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../app_controller.dart';
+import '../config/settings.dart';
+import '../storage/face_store.dart';
+
+/// The labeling tab: sort detected faces into per-person folders so the app can
+/// name repeat visitors. Confirmed labels move the crop into `faces/<Person>/`,
+/// which is also where confident auto-matches are filed — the folders grow into
+/// the training set the recognizer is rebuilt from.
+class FacesScreen extends StatefulWidget {
+  const FacesScreen({
+    super.key,
+    required this.controller,
+    required this.settings,
+  });
+
+  final AppController controller;
+  final Settings settings;
+
+  @override
+  State<FacesScreen> createState() => _FacesScreenState();
+}
+
+class _FacesScreenState extends State<FacesScreen> {
+  FaceStore get _store => widget.controller.faceStore;
+
+  List<File> _inbox = [];
+  List<String> _people = [];
+  final Map<String, int> _counts = {};
+  final Map<String, FaceMatch?> _suggestions = {};
+  bool _loading = true;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final inbox = await _store.inboxCrops();
+    final people = await _store.personNames();
+    _counts.clear();
+    for (final p in people) {
+      _counts[p] = (await _store.cropsFor(p)).length;
+    }
+    // Precompute suggestions for the inbox so each tile can show a hint.
+    _suggestions.clear();
+    for (final f in inbox) {
+      _suggestions[f.path] = await _store.suggestFor(
+        f.path,
+        widget.settings.faceMatchThreshold,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _inbox = inbox;
+      _people = people;
+      _loading = false;
+    });
+  }
+
+  Future<void> _reindex() async {
+    setState(() => _busy = true);
+    final n = await _store.reindex();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Re-learned $n labeled face(s)')),
+    );
+    setState(() => _busy = false);
+    await _load();
+  }
+
+  Future<void> _assign(File crop, String label) async {
+    await _store.assign(crop.path, label);
+    await _load();
+  }
+
+  Future<void> _delete(File crop) async {
+    await _store.deleteCrop(crop.path);
+    await _load();
+  }
+
+  Future<void> _openCrop(File crop) async {
+    final suggestion = _suggestions[crop.path];
+    final action = await showModalBottomSheet<_SheetResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _LabelSheet(
+        crop: crop,
+        people: _people,
+        suggestion: suggestion,
+      ),
+    );
+    if (action == null) return;
+    if (action.delete) {
+      await _delete(crop);
+    } else if (action.label != null && action.label!.isNotEmpty) {
+      await _assign(crop, action.label!);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Faces'),
+        actions: [
+          IconButton(
+            tooltip: 'Re-learn from folders',
+            onPressed: _busy ? null : _reindex,
+            icon: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.model_training),
+          ),
+          IconButton(
+            tooltip: 'Reload',
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (!widget.settings.faceRecognitionEnabled)
+                    const Card(
+                      child: ListTile(
+                        leading: Icon(Icons.info_outline),
+                        title: Text('Face recognition is off'),
+                        subtitle: Text('Enable it in Settings to capture faces.'),
+                      ),
+                    ),
+                  _sectionTitle(context, 'Needs a name', _inbox.length),
+                  const SizedBox(height: 8),
+                  if (_inbox.isEmpty)
+                    const _EmptyHint(
+                      'No unlabeled faces. New callers will appear here.',
+                    )
+                  else
+                    _grid(_inbox, showSuggestion: true),
+                  const SizedBox(height: 24),
+                  _sectionTitle(context, 'People', _people.length),
+                  const SizedBox(height: 8),
+                  if (_people.isEmpty)
+                    const _EmptyHint('No one labeled yet.')
+                  else
+                    ..._people.map(_personTile),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _sectionTitle(BuildContext context, String text, int count) => Row(
+    children: [
+      Text(text, style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(width: 8),
+      Text('$count', style: Theme.of(context).textTheme.bodySmall),
+    ],
+  );
+
+  Widget _grid(List<File> crops, {bool showSuggestion = false}) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+        childAspectRatio: 0.8,
+      ),
+      itemCount: crops.length,
+      itemBuilder: (context, i) {
+        final crop = crops[i];
+        final s = showSuggestion ? _suggestions[crop.path] : null;
+        return _FaceTile(
+          crop: crop,
+          suggestion: s,
+          onTap: () => _openCrop(crop),
+        );
+      },
+    );
+  }
+
+  Widget _personTile(String person) {
+    return Card(
+      child: ExpansionTile(
+        leading: const CircleAvatar(child: Icon(Icons.person)),
+        title: Text(person),
+        subtitle: Text('${_counts[person] ?? 0} photo(s)'),
+        childrenPadding: const EdgeInsets.all(12),
+        children: [
+          FutureBuilder<List<File>>(
+            future: _store.cropsFor(person),
+            builder: (context, snap) {
+              final crops = snap.data ?? const <File>[];
+              if (crops.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text('No photos.'),
+                );
+              }
+              return _grid(crops);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FaceTile extends StatelessWidget {
+  const _FaceTile({required this.crop, required this.onTap, this.suggestion});
+
+  final File crop;
+  final FaceMatch? suggestion;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.file(crop, fit: BoxFit.cover),
+            if (suggestion != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    '${suggestion!.label} '
+                    '${(suggestion!.score * 100).round()}%',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SheetResult {
+  const _SheetResult({this.label, this.delete = false});
+  final String? label;
+  final bool delete;
+}
+
+class _LabelSheet extends StatefulWidget {
+  const _LabelSheet({
+    required this.crop,
+    required this.people,
+    this.suggestion,
+  });
+
+  final File crop;
+  final List<String> people;
+  final FaceMatch? suggestion;
+
+  @override
+  State<_LabelSheet> createState() => _LabelSheetState();
+}
+
+class _LabelSheetState extends State<_LabelSheet> {
+  final _newName = TextEditingController();
+
+  @override
+  void dispose() {
+    _newName.dispose();
+    super.dispose();
+  }
+
+  void _confirm(String label) =>
+      Navigator.of(context).pop(_SheetResult(label: label));
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.suggestion;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 8,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.file(
+                widget.crop,
+                height: 200,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (s != null) ...[
+            Text(
+              'Looks like ${s.label} (${(s.score * 100).round()}%)',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () => _confirm(s.label),
+              icon: const Icon(Icons.check),
+              label: Text('Yes, this is ${s.label}'),
+            ),
+            const Divider(height: 24),
+          ],
+          if (widget.people.isNotEmpty) ...[
+            Text(
+              'Assign to someone',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in widget.people)
+                  ActionChip(label: Text(p), onPressed: () => _confirm(p)),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+          TextField(
+            controller: _newName,
+            decoration: const InputDecoration(
+              labelText: 'New person',
+              hintText: 'Type a name and press Add',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (v) {
+              if (v.trim().isNotEmpty) _confirm(v.trim());
+            },
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    final v = _newName.text.trim();
+                    if (v.isNotEmpty) _confirm(v);
+                  },
+                  icon: const Icon(Icons.person_add),
+                  label: const Text('Add'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop(const _SheetResult(delete: true)),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Not a face'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyHint extends StatelessWidget {
+  const _EmptyHint(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+  );
+}

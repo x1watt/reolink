@@ -109,6 +109,38 @@ class Settings extends ChangeNotifier {
   bool get talkOnOpen => _get<bool>('talkOnOpen', false);
   Future<void> setTalkOnOpen(bool v) => _set('talkOnOpen', v);
 
+  // ---- face recognition -------------------------------------------------
+
+  /// Detect and remember visitor faces on rings and person-detections, so
+  /// repeat callers can be named. Everything runs on-device/offline.
+  bool get faceRecognitionEnabled => _get<bool>('faceRecognitionEnabled', true);
+  Future<void> setFaceRecognitionEnabled(bool v) =>
+      _set('faceRecognitionEnabled', v);
+
+  /// Cosine similarity (-1..1) at or above which a face counts as the same
+  /// person. 0.6 = "very likely the same" (MobileFaceNet); raise it to be
+  /// stricter (fewer false matches), lower it to be more forgiving. Enrolling
+  /// several photos per person tightens matching more than any threshold tweak.
+  double get faceMatchThreshold {
+    final v = _values['faceMatchThreshold'];
+    if (v is num) return v.toDouble();
+    return 0.6;
+  }
+
+  Future<void> setFaceMatchThreshold(double v) =>
+      _set('faceMatchThreshold', v);
+
+  /// Where labeled face folders live. Empty means a `faces/` folder under the
+  /// app documents directory (next to the captures).
+  String get facesDir => _get<String>('facesDir', '');
+  Future<void> setFacesDir(String v) => _set('facesDir', v);
+
+  /// Which triggers capture a face for recognition: the button press and a
+  /// detected person. Motion/vehicle/animal are ignored (too noisy / no face).
+  bool faceCaptureFor(DoorbellTrigger t) =>
+      faceRecognitionEnabled &&
+      (t == DoorbellTrigger.visitor || t == DoorbellTrigger.person);
+
   // ---- which triggers notify --------------------------------------------
 
   // Motion defaults on because the camera-side detection zone keeps it to the

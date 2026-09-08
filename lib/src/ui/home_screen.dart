@@ -5,13 +5,77 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../config/settings.dart';
 import '../reolink/event_poller.dart';
+import 'faces_screen.dart';
 import 'gallery_screen.dart';
 import 'zone_editor.dart';
 import 'settings_screen.dart';
 
-class HomeScreen extends StatelessWidget {
+/// The app shell: a bottom tab bar over the dashboard, gallery and faces.
+class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
+    required this.controller,
+    required this.settings,
+    required this.onOpenLive,
+  });
+
+  final AppController controller;
+  final Settings settings;
+  final VoidCallback onOpenLive;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          _DashboardScreen(
+            controller: widget.controller,
+            settings: widget.settings,
+            onOpenLive: widget.onOpenLive,
+          ),
+          GalleryScreen(store: widget.controller.captureStore),
+          FacesScreen(
+            controller: widget.controller,
+            settings: widget.settings,
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            selectedIcon: Icon(Icons.dashboard),
+            label: 'Dashboard',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.photo_library_outlined),
+            selectedIcon: Icon(Icons.photo_library),
+            label: 'Gallery',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.face_outlined),
+            selectedIcon: Icon(Icons.face),
+            label: 'Faces',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The status dashboard (the app's original home view), now the first tab.
+class _DashboardScreen extends StatelessWidget {
+  const _DashboardScreen({
     required this.controller,
     required this.settings,
     required this.onOpenLive,

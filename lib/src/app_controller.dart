@@ -6,11 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'config/credential_store.dart';
 import 'config/device_config.dart';
 import 'config/settings.dart';
+import 'ml/face_service.dart';
 import 'notify/notifier.dart';
 import 'reolink/discovery.dart';
 import 'reolink/event_poller.dart';
 import 'reolink/reolink_api.dart';
 import 'storage/capture_store.dart';
+import 'storage/face_store.dart';
 import 'storage/prebuffer.dart';
 import 'xprs/xprs_client.dart';
 import 'xprs/xprs_wire.dart';
@@ -19,6 +21,13 @@ class LogLine {
   LogLine(this.at, this.text);
   final DateTime at;
   final String text;
+}
+
+/// Result of running face recognition on one event's frame.
+class _FaceOutcome {
+  const _FaceOutcome(this.facesFound, this.match);
+  final int facesFound;
+  final FaceMatch? match;
 }
 
 /// Owns the doorbell connection and turns triggers into user-visible actions.
@@ -84,6 +93,16 @@ class AppController extends ChangeNotifier {
   /// Where snapshots and clips are saved, for the gallery.
   CaptureStore get captureStore =>
       _store ??= CaptureStore(directoryOverride: settings.captureDir);
+
+  final FaceService _faceService = FaceService();
+  FaceStore? _faceStore;
+
+  /// On-device face detector/embedder, shared across reconnects.
+  FaceService get faceService => _faceService;
+
+  /// The labeled per-person face folders + recognizer, for the Faces tab.
+  FaceStore get faceStore => _faceStore ??=
+      FaceStore(directoryOverride: settings.facesDir, service: _faceService);
 
   /// Public log hook for UI-layer diagnostics (e.g. tray events).
   void logDebug(String text) => _addLog(text);
@@ -232,9 +251,18 @@ class AppController extends ChangeNotifier {
     _addLog('${event.trigger.label} triggered${muted ? ' (muted)' : ''}');
 
     // Recording happens whether or not we are muted, so nothing is missed.
+    final wantFaces = settings.faceCaptureFor(event.trigger);
+    Uint8List? jpeg;
+    if (settings.saveSnapshot || wantFaces) {
+      jpeg = await _grabSnapshot();
+    }
     String? snapshotPath;
-    if (settings.saveSnapshot) {
-      snapshotPath = await _captureSnapshot(event);
+    if (jpeg != null && settings.saveSnapshot) {
+      snapshotPath = await _saveSnapshot(event, jpeg);
+    }
+    _FaceOutcome? faces;
+    if (jpeg != null && wantFaces) {
+      faces = await _recognizeFaces(event, jpeg, snapshotPath);
     }
     if (settings.saveClip) unawaited(_recordClip(event));
 
@@ -250,9 +278,7 @@ class AppController extends ChangeNotifier {
     if (settings.playChime && isRing) unawaited(notifier.playChime());
 
     await notifier.showRing(
-      title: isRing
-          ? 'Someone is at the door'
-          : '${event.trigger.label} at the door',
+      title: _ringTitle(event, isRing, faces),
       body: _formatTime(event.at),
       thumbnailPath: snapshotPath,
       urgent: isRing,
@@ -307,11 +333,23 @@ class AppController extends ChangeNotifier {
     return ok;
   }
 
-  Future<String?> _captureSnapshot(DoorbellEvent event) async {
-    final api = _api, store = _store;
-    if (api == null || store == null) return null;
+  /// Fetches one JPEG frame from the camera, or null on failure. Shared by the
+  /// saved snapshot and face recognition so the doorbell is only asked once.
+  Future<Uint8List?> _grabSnapshot() async {
+    final api = _api;
+    if (api == null) return null;
     try {
-      final Uint8List jpeg = await api.snapshot();
+      return await api.snapshot();
+    } catch (e) {
+      _addLog('Snapshot failed: $e');
+      return null;
+    }
+  }
+
+  Future<String?> _saveSnapshot(DoorbellEvent event, Uint8List jpeg) async {
+    final store = _store;
+    if (store == null) return null;
+    try {
       final path = await store.writeSnapshot(
         event.at,
         event.trigger.name,
@@ -323,9 +361,57 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return path;
     } catch (e) {
-      _addLog('Snapshot failed: $e');
+      _addLog('Snapshot save failed: $e');
       return null;
     }
+  }
+
+  /// Detects faces in the frame, files each crop in the labeling inbox, and
+  /// returns what was recognized so the notification can name the visitor.
+  Future<_FaceOutcome> _recognizeFaces(
+    DoorbellEvent event,
+    Uint8List jpeg,
+    String? source,
+  ) async {
+    try {
+      final hits = await _faceService.analyze(jpeg);
+      if (hits.isEmpty) return const _FaceOutcome(0, null);
+      FaceMatch? best;
+      var i = 0;
+      for (final hit in hits) {
+        await faceStore.saveToInbox(
+          hit,
+          event.trigger.name,
+          event.at,
+          index: i++,
+          source: source,
+        );
+        final m = faceStore.classify(hit.embedding, settings.faceMatchThreshold);
+        if (m != null && (best == null || m.score > best.score)) best = m;
+      }
+      _addLog(
+        best != null
+            ? 'Recognized ${best.label} (${(best.score * 100).round()}%)'
+            : '${hits.length} face(s) seen, no match',
+      );
+      notifyListeners();
+      return _FaceOutcome(hits.length, best);
+    } catch (e) {
+      _addLog('Face recognition error: $e');
+      return const _FaceOutcome(0, null);
+    }
+  }
+
+  String _ringTitle(DoorbellEvent event, bool isRing, _FaceOutcome? faces) {
+    if (faces != null && faces.match != null) {
+      return '${faces.match!.label} at the front door';
+    }
+    if (faces != null && faces.facesFound > 0) {
+      return isRing ? 'Unknown visitor' : 'Unknown person at the door';
+    }
+    return isRing
+        ? 'Someone is at the door'
+        : '${event.trigger.label} at the door';
   }
 
   Future<void> _recordClip(DoorbellEvent event) async {
@@ -407,6 +493,40 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Runs face detection + recognition on a local image file, filing any faces
+  /// into the labeling inbox. For headless testing of the recognizer with
+  /// sample photos (see the debug API `POST /faces/analyze`).
+  Future<Map<String, dynamic>> analyzeImageFile(String path) async {
+    final f = File(path);
+    if (!await f.exists()) {
+      return {'ok': false, 'error': 'no file at $path'};
+    }
+    try {
+      final bytes = await f.readAsBytes();
+      final hits = await _faceService.analyze(bytes);
+      final results = <Map<String, dynamic>>[];
+      var i = 0;
+      for (final h in hits) {
+        await faceStore.saveToInbox(
+          h,
+          'test',
+          DateTime.now(),
+          index: i++,
+          source: path,
+        );
+        final m = faceStore.classify(h.embedding, settings.faceMatchThreshold);
+        results.add({
+          'match': m?.label,
+          'score': m?.score,
+          'embLen': h.embedding.length,
+        });
+      }
+      return {'ok': true, 'faces': hits.length, 'results': results};
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
+
   /// Manual test path used by the "Test ring" button.
   Future<void> simulateRing() =>
       _handleEvent(DoorbellEvent(DoorbellTrigger.visitor, DateTime.now()));
@@ -439,6 +559,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _teardown();
+    unawaited(_faceService.dispose());
     _openLiveView.close();
     notifier.dispose();
     super.dispose();

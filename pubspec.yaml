@@ -45,6 +45,9 @@ dependencies:
   crypto: ^3.0.7
   http: ^1.6.0
   system_tray: ^2.0.3
+  face_detection_tflite: ^6.8.0
+  flutter_litert: ^3.8.0
+  image: ^4.9.2
 
 dev_dependencies:
   flutter_test:

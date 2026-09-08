@@ -136,6 +136,26 @@ class DebugServer {
         await controller.simulateTrigger(t);
         return _json(req, {'ok': true, 'did': 'trigger ${t.name}'});
 
+      case 'GET /faces':
+        return _json(req, {
+          'ok': true,
+          'people': await controller.faceStore.summary(),
+        });
+
+      case 'POST /faces/reindex':
+        final n = await controller.faceStore.reindex();
+        return _json(req, {'ok': true, 'did': 'reindex', 'count': n});
+
+      case 'POST /faces/analyze':
+        final p = req.uri.queryParameters['path'];
+        if (p == null || p.isEmpty) {
+          return _json(req, {
+            'ok': false,
+            'error': 'path query param required',
+          }, status: 400);
+        }
+        return _json(req, await controller.analyzeImageFile(p));
+
       case 'POST /xprs/test':
         final ok = await controller.sendXprsTest();
         return _json(req, {'ok': ok, 'did': 'xprs broadcast'});
@@ -166,6 +186,9 @@ class DebugServer {
             'GET /log?n=',
             'GET /events',
             'GET /captures',
+            'GET /faces',
+            'POST /faces/reindex',
+            'POST /faces/analyze?path=<jpg>',
             'POST /ring',
             'POST /trigger?type=motion|person|visitor',
             'POST /seen',

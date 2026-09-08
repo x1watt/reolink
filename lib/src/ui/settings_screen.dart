@@ -250,6 +250,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
 
+            _section('Face recognition'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: s.faceRecognitionEnabled,
+              onChanged: s.setFaceRecognitionEnabled,
+              title: const Text('Recognize visitors'),
+              subtitle: const Text(
+                'Detects a face on rings and person-detections, names repeat '
+                'callers in the notification, and files each face in the Faces '
+                'tab. Runs fully on-device.',
+              ),
+            ),
+            if (s.faceRecognitionEnabled) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Match strictness'),
+                subtitle: Text(
+                  'Similarity ≥ ${s.faceMatchThreshold.toStringAsFixed(2)} '
+                  'counts as the same person. Higher = fewer false matches. '
+                  'Enrolling several photos per person helps most.',
+                ),
+              ),
+              Slider(
+                value: s.faceMatchThreshold.clamp(0.3, 0.8),
+                min: 0.3,
+                max: 0.8,
+                divisions: 10,
+                label: s.faceMatchThreshold.toStringAsFixed(2),
+                onChanged: (v) => s.setFaceMatchThreshold(
+                  double.parse(v.toStringAsFixed(2)),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final n = await widget.controller.faceStore.reindex();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Re-learned $n labeled face(s)'),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.model_training),
+                  label: const Text('Re-learn from folders'),
+                ),
+              ),
+            ],
+
             _section('Triggers'),
             for (final t in DoorbellTrigger.values)
               SwitchListTile(
