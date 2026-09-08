@@ -216,27 +216,30 @@ class _FacesScreenState extends State<FacesScreen> {
     ],
   );
 
+  // Fixed-size tiles in a Wrap rather than a shrink-wrapped GridView: a
+  // GridView misbehaves (renders one giant box) when nested inside the
+  // group + person ExpansionTiles, whereas a Wrap of sized tiles is robust at
+  // any nesting depth.
+  static const double _tileW = 104;
+  static const double _tileH = 128;
+
   Widget _grid(List<File> crops, {bool showSuggestion = false}) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-        childAspectRatio: 0.8,
-      ),
-      itemCount: crops.length,
-      itemBuilder: (context, i) {
-        final crop = crops[i];
-        final s = showSuggestion ? _suggestions[crop.path] : null;
-        return _FaceTile(
-          crop: crop,
-          suggestion: s,
-          onTap: () => _openCrop(crop),
-          onLongPress: () => _discard(crop),
-        );
-      },
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final crop in crops)
+          SizedBox(
+            width: _tileW,
+            height: _tileH,
+            child: _FaceTile(
+              crop: crop,
+              suggestion: showSuggestion ? _suggestions[crop.path] : null,
+              onTap: () => _openCrop(crop),
+              onLongPress: () => _discard(crop),
+            ),
+          ),
+      ],
     );
   }
 
@@ -301,6 +304,7 @@ class _FacesScreenState extends State<FacesScreen> {
         Card(
           child: ExpansionTile(
             key: PageStorageKey('group/$key/${_tagFilter ?? 'all'}'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
             initiallyExpanded: _tagFilter == key || shown.length == 1,
             leading: Icon(
               key == _kUntagged ? Icons.label_off_outlined : Icons.label,
@@ -320,6 +324,7 @@ class _FacesScreenState extends State<FacesScreen> {
     final tags = _store.tagsFor(person);
     return Card(
       child: ExpansionTile(
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
         leading: const CircleAvatar(child: Icon(Icons.person)),
         title: Text(person),
         subtitle: Text(
