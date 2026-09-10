@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../config/settings.dart';
 import '../reolink/event_poller.dart';
+import 'clip_player.dart';
 import 'faces_screen.dart';
 import 'gallery_screen.dart';
 import 'zone_editor.dart';
@@ -309,22 +310,62 @@ class _CaptureStrip extends StatelessWidget {
         itemBuilder: (context, i) {
           final c = captures[i];
           final file = File(c.snapshotPath);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: file.existsSync()
-                    ? Image.file(file, height: 96, fit: BoxFit.cover)
-                    : Container(width: 128, height: 96, color: Colors.black12),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${c.trigger} ${_hm(c.at)}'
-                '${c.clipPath != null ? '  🎬' : ''}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          final clip = c.clipPath;
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            // A single tap plays the clip; if there is none, open the still.
+            onTap: () {
+              if (clip != null && File(clip).existsSync()) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ClipPlayerScreen(file: File(clip)),
+                  ),
+                );
+              } else if (file.existsSync()) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PhotoScreen(
+                      file: file,
+                      title: '${c.trigger} ${_hm(c.at)}',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: file.existsSync()
+                          ? Image.file(file, height: 96, fit: BoxFit.cover)
+                          : Container(
+                              width: 128,
+                              height: 96,
+                              color: Colors.black12,
+                            ),
+                    ),
+                    if (clip != null)
+                      const Positioned(
+                        right: 4,
+                        bottom: 4,
+                        child: Icon(
+                          Icons.play_circle_fill,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${c.trigger} ${_hm(c.at)}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           );
         },
       ),

@@ -1,10 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 
 import '../storage/capture_store.dart';
+import 'clip_player.dart';
 
 /// One saved event on disk: a still and/or a clip sharing a timestamp.
 class _Event {
@@ -151,9 +150,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
     return Padding(
       padding: const EdgeInsets.all(4),
       child: InkWell(
-        onTap: () => Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => _EventDetail(event: e))),
+        // A clip plays on a single tap; a still-only event opens the photo.
+        onTap: () {
+          final clip = e.clip;
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => clip != null
+                  ? ClipPlayerScreen(file: clip)
+                  : _EventDetail(event: e),
+            ),
+          );
+        },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -233,7 +240,7 @@ class _EventDetail extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => _ClipPlayer(file: event.clip!),
+                    builder: (_) => ClipPlayerScreen(file: event.clip!),
                   ),
                 ),
                 icon: const Icon(Icons.play_arrow),
@@ -246,37 +253,3 @@ class _EventDetail extends StatelessWidget {
   }
 }
 
-class _ClipPlayer extends StatefulWidget {
-  const _ClipPlayer({required this.file});
-
-  final File file;
-
-  @override
-  State<_ClipPlayer> createState() => _ClipPlayerState();
-}
-
-class _ClipPlayerState extends State<_ClipPlayer> {
-  late final Player _player = Player();
-  late final VideoController _controller = VideoController(_player);
-
-  @override
-  void initState() {
-    super.initState();
-    _player.open(Media(widget.file.path));
-  }
-
-  @override
-  void dispose() {
-    _player.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(widget.file.path.split('/').last)),
-      body: Center(child: Video(controller: _controller)),
-    );
-  }
-}
