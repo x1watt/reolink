@@ -29,9 +29,8 @@ List<Widget> mediaFileActions(BuildContext context, File file) {
   ];
 }
 
-void _toast(BuildContext context, String msg) {
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context)
+void _toast(ScaffoldMessengerState messenger, String msg) {
+  messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(msg)));
 }
@@ -48,6 +47,7 @@ Future<bool> _has(String cmd) async {
 /// Opens the file manager with the file selected (FileManager1.ShowItems),
 /// falling back to just opening the containing folder.
 Future<void> _revealInFolder(BuildContext context, File file) async {
+  final messenger = ScaffoldMessenger.of(context);
   final uri = Uri.file(file.path).toString();
   try {
     final r = await Process.run('dbus-send', [
@@ -67,17 +67,18 @@ Future<void> _revealInFolder(BuildContext context, File file) async {
   try {
     await Process.run('xdg-open', [file.parent.path]);
   } catch (e) {
-    _toast(context, 'Could not open the folder: $e');
+    _toast(messenger, 'Could not open the folder: $e');
   }
 }
 
 /// Puts the file itself on the clipboard as a `text/uri-list`, so it can be
 /// pasted into a chat (Telegram), a file manager, an email, etc.
 Future<void> _copyToClipboard(BuildContext context, File file) async {
+  final messenger = ScaffoldMessenger.of(context);
   final uriList = '${Uri.file(file.path)}\n';
   try {
     if (!await _has('xclip')) {
-      _toast(context, 'Install xclip to copy files to the clipboard');
+      _toast(messenger, 'Install xclip to copy files to the clipboard');
       return;
     }
     // xclip forks to keep serving the selection while the app is alive.
@@ -90,14 +91,15 @@ Future<void> _copyToClipboard(BuildContext context, File file) async {
     p.stdin.write(uriList);
     await p.stdin.flush();
     await p.stdin.close();
-    _toast(context, 'Clip copied — paste it into Telegram, a folder, etc.');
+    _toast(messenger, 'Clip copied, paste it into Telegram, a folder, etc.');
   } catch (e) {
-    _toast(context, 'Copy failed: $e');
+    _toast(messenger, 'Copy failed: $e');
   }
 }
 
 /// Shows the available ways to send the clip to another app.
 Future<void> _share(BuildContext context, File file) async {
+  final messenger = ScaffoldMessenger.of(context);
   final hasTelegram = await _has('telegram-desktop');
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
@@ -119,7 +121,7 @@ Future<void> _share(BuildContext context, File file) async {
                     file.path,
                   ]);
                 } catch (e) {
-                  _toast(context, 'Telegram launch failed: $e');
+                  _toast(messenger, 'Telegram launch failed: $e');
                 }
               },
             ),
@@ -131,7 +133,7 @@ Future<void> _share(BuildContext context, File file) async {
               try {
                 await Process.run('xdg-open', [file.path]);
               } catch (e) {
-                _toast(context, 'Open failed: $e');
+                _toast(messenger, 'Open failed: $e');
               }
             },
           ),
