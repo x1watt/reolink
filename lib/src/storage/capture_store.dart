@@ -105,10 +105,19 @@ class CaptureStore {
       '-y',
       path,
     ]);
+    // Drain the pipes and close stdin, or the fds and their buffers linger for
+    // every clip (hundreds a day) until the process is garbage collected.
+    unawaited(process.stdout.drain<void>());
+    unawaited(process.stderr.drain<void>());
+    unawaited(process.stdin.close());
     final code = await process.exitCode.timeout(
       Duration(seconds: seconds + 20),
       onTimeout: () {
+        // SIGTERM first, then make sure it is really gone.
         process.kill();
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          process.kill(ProcessSignal.sigkill);
+        });
         return -1;
       },
     );
