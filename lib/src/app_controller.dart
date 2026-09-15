@@ -60,6 +60,7 @@ class AppController extends ChangeNotifier {
   EventSnapshot? _lastSnapshot;
   double _searchProgress = 0;
   final Map<DoorbellTrigger, DateTime> _lastFired = {};
+  DateTime? _lastMotionFaceScan;
   bool _wasMuted = false;
 
   /// Notifications raised while the window was not in front of the user. Shown
@@ -254,7 +255,19 @@ class AppController extends ChangeNotifier {
     _addLog('${event.trigger.label} triggered${muted ? ' (muted)' : ''}');
 
     // Recording happens whether or not we are muted, so nothing is missed.
-    final wantFaces = settings.faceCaptureFor(event.trigger);
+    var wantFaces = settings.faceCaptureFor(event.trigger);
+    // Motion fires far more often than the doorbell or a person detection, so
+    // face analysis on motion is throttled: at most once per 30 seconds. Rings
+    // and person detections are always analysed immediately.
+    if (wantFaces && event.trigger == DoorbellTrigger.motion) {
+      final last = _lastMotionFaceScan;
+      if (last != null &&
+          event.at.difference(last) < const Duration(seconds: 30)) {
+        wantFaces = false;
+      } else {
+        _lastMotionFaceScan = event.at;
+      }
+    }
     Uint8List? jpeg;
     if (settings.saveSnapshot || wantFaces) {
       jpeg = await _grabSnapshot();
