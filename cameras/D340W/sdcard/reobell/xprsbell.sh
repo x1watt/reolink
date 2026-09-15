@@ -1,8 +1,10 @@
 #!/bin/sh
 # Camera-side doorbell -> XPRS. Polls the local api.cgi for the visitor button
-# and UDP-broadcasts an XPRS wire on the rising edge. POSIX/busybox sh.
+# and, on the rising edge, has `reobell` sign and broadcast the XPRS wire.
+# POSIX/busybox sh. The signing key lives in $REOBELL_KEY (set by boot.sh).
 DIR=$(cd "$(dirname "$0")" && pwd)
 . "$DIR/config"
+export REOBELL_KEY="${REOBELL_KEY:-$DIR/reobell.key}"
 API="http://127.0.0.1/cgi-bin/api.cgi"
 TOKEN=""
 
@@ -23,8 +25,10 @@ while :; do
   cur=$(echo "$ev" | sed -n 's/.*"visitor":{"alarm_state":\([0-9]\).*/\1/p' | head -1)
   [ -n "$cur" ] || cur=0
   if [ "$prev" = "0" ] && [ "$cur" = "1" ]; then
-    wire="t:message f:$CALLSIGN ts:$(ts) scope:local m:$MESSAGE"
-    "$DIR/xprsbcast" "$wire" $BCAST && echo "$(ts) RING -> $wire"
+    # f: is a placeholder; reobell forces it to the callsign derived from the
+    # key, then signs (sig: before m:) and broadcasts to :4242.
+    wire="t:message f:X4DOOR ts:$(ts) scope:local m:$MESSAGE"
+    "$DIR/reobell" sign-send "$wire" $BCAST >/dev/null 2>&1 && echo "$(ts) RING signed+sent"
   fi
   prev=$cur
   sleep "${POLL:-1}"
