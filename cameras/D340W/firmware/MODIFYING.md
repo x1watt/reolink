@@ -35,14 +35,26 @@ D340W boot log: PEB 131072, LEB 126976, min-I/O 2048, VID offset 2048, lzo.
 Copy `cameras/D340W/sdcard/reobell/` to the SD root and edit `reobell/config`
 (admin password, callsign). See `../sdcard/reobell/README.md`.
 
-## Flash (the risky step — do deliberately)
+## Flash — WORKS via the web UI (done 2026-09-16)
 
-- **Keep the stock `.pak`** (`../DB_566128M5MP_W.*.pak`) for reflash.
-- Flash the patched pak the normal way: Reolink app / web UI → device upgrade →
-  choose the local `_reobell.pak`, or the api.cgi upgrade path. The D340W accepts
-  it despite the changed image (CVE-2025-60855 — no signature enforcement).
-- The camera reboots into the patched rootfs; behaviour is identical to stock
-  plus the SD hook.
+The full, validated build-and-flash procedure is in **`flashing.md`** (same
+directory). Summary: rebuild the rootfs UBIFS with the hook, bump the version in
+both `version_file` and `version.json`, fix the pak header CRC, give the file the
+official name with a newer `<VER>`, and upload it in the web UI. There is NO
+signature and NO content-hash gate; the camera only checks pak magic, the header
+CRC (a non-standard crc32 variant, reproduced in `flashing.md`), board type,
+version, and that the rootfs is a mountable UBIFS.
+
+The one non-obvious pitfall that cost the most time: **the browser must be able
+to read the .pak file.** A snap/flatpak-confined Chromium cannot read files under
+`/tmp`, so it uploads an empty file and the camera "Fails" the upgrade with no
+useful error. Put the pak under `$HOME` (or any browser-readable path). The
+modified reobell firmware was flashed this way and the camera booted it
+(firmVer became `v3.0.0.4663_2509161282`, streaming intact).
+
+- **Keep the stock `.pak`** for reflash/recovery.
+- See `flashing.md` for the reusable build tooling (docker `reobell-mtd`), the
+  qemu/nandsim validation, and the exact CRC formula and node offsets.
 
 ## Recovery if a flash goes wrong
 
