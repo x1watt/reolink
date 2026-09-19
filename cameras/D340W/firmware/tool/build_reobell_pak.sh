@@ -31,6 +31,19 @@ ROOTFS_START=2159592; APP_START=22213608; APP_LEN=19529728
 ROOTFS_PART=33554432   # rootfs mtd partition size = the max the new UBI may be
 
 mkdir -p "$W"
+# Preflight: inputs must exist and be what we expect.
+[ -f "$STOCK" ] || { echo "FAIL: stock pak not found: $STOCK"; exit 2; }
+MAGIC=$(head -c4 "$STOCK" | od -An -tx1 | tr -d ' \n')
+[ "$MAGIC" = "13597232" ] || { echo "FAIL: stock pak bad magic ($MAGIC)"; exit 2; }
+for f in reobell boot.sh xprsbell.sh config; do
+  [ -e "$PAYLOAD/$f" ] || { echo "FAIL: payload missing $PAYLOAD/$f"; exit 2; }
+done
+if grep -q 'CHANGE_ME' "$PAYLOAD/config" 2>/dev/null; then
+  echo "WARN: PAYLOAD config still has PASSWORD=CHANGE_ME. The built pak will not"
+  echo "      log into the camera api. Stage a copy OUTSIDE the repo with the real"
+  echo "      password and pass -e PAYLOAD=/that/path. Continuing anyway."
+fi
+command -v mkfs.ubifs >/dev/null || { echo "FAIL: mkfs.ubifs missing; run in the reobell-mtd image"; exit 2; }
 pip install -q --break-system-packages python-lzo >/dev/null 2>&1 || true
 
 # 1. Carve the stock rootfs UBI, extract it as root (keeps perms/owners/nodes).

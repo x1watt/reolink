@@ -10,6 +10,11 @@
 #     reobell-mtd /repo/cameras/D340W/firmware/tool/validate_mount.sh /work/reobell_baked.pak
 set +e
 PAK="${1:?usage: validate_mount.sh <pak>}"
+[ -f "$PAK" ] || { echo "FAIL: pak not found: $PAK"; exit 2; }
+MAGIC=$(head -c4 "$PAK" | od -An -tx1 | tr -d ' \n')
+[ "$MAGIC" = "13597232" ] || { echo "FAIL: bad pak magic ($MAGIC), not a D340W pak"; exit 2; }
+modprobe ubifs 2>/dev/null
+grep -qw ubifs /proc/filesystems || { echo "FAIL: no ubifs in this kernel; run --privileged with -v /lib/modules:/lib/modules:ro"; exit 2; }
 W=/work; mkdir -p "$W"
 # Carve the rootfs UBI out of the pak by its section-table entry (robust to the
 # repacked layout where the app section has moved).

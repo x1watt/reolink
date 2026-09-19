@@ -17,8 +17,14 @@
 #     reobell-qemu /repo/cameras/D340W/firmware/tool/validate_update_qemu.sh /work/reobell_baked.pak
 set -e
 PAK="${1:?usage: validate_update_qemu.sh <pak>}"
+[ -f "$PAK" ] || { echo "FAIL: pak not found: $PAK"; exit 2; }
+# pak magic 0x32725913 little-endian = 13 59 72 32
+MAGIC=$(head -c4 "$PAK" | od -An -tx1 | tr -d ' \n')
+[ "$MAGIC" = "13597232" ] || { echo "FAIL: bad pak magic ($MAGIC), not a D340W pak"; exit 2; }
+command -v qemu-system-arm >/dev/null || { echo "FAIL: qemu-system-arm missing; build the reobell-qemu image (see header)"; exit 2; }
 W=/work; Q="$W/qemu"; mkdir -p "$Q"
-KVER=6.1.0-47-armmp
+# KVER can age out of the Debian archive; override with -e KVER=6.1.0-<n>-armmp.
+KVER="${KVER:-6.1.0-47-armmp}"
 
 # 1. The camera's `update` binary: extract it from the pak's app UBIFS (once).
 if [ ! -f "$Q/update" ]; then
@@ -31,23 +37,32 @@ s=next(s for s in pak.sections if s.name=="app")
 open(os.environ["OUT"],"wb").write(d[s.start:s.start+s.len])
 PY
   ubireader_extract_files -k -o "$Q/app_ex" "$APP" >/dev/null 2>&1
-  cp "$(find "$Q/app_ex" -name update -type f | head -1)" "$Q/update"
-  chmod +x "$Q/update"
+  UPD=$(find "$Q/app_ex" -name update -type f | head -1)
+  [ -n "$UPD" ] || { echo "FAIL: 'update' flasher not found in the pak's app fs"; exit 2; }
+  cp "$UPD" "$Q/update"; chmod +x "$Q/update"
 fi
 
 # 2. Debian armhf kernel + its matching nandsim.ko (once). Uses apt on armhf.
-if [ ! -f "$Q/vmlinuz" ]; then
+if [ ! -f "$Q/vmlinuz" ] || [ ! -f "$Q/nandsim.ko" ]; then
   dpkg --add-architecture armhf; apt-get update -qq
-  apt-get download "linux-image-$KVER:armhf"
-  dpkg-deb -x linux-image-$KVER*_armhf.deb "$Q/kdeb"
+  ( cd "$Q" && rm -f linux-image-*_armhf.deb && apt-get download "linux-image-$KVER:armhf" ) \
+    || { echo "FAIL: apt could not download linux-image-$KVER:armhf."; \
+         echo "      It likely aged out of the archive. Pick a current armhf"; \
+         echo "      kernel (apt-cache search linux-image | grep armmp) and re-run"; \
+         echo "      with -e KVER=<that version>. nandsim.ko is taken from the same"; \
+         echo "      deb, so it stays matched."; exit 3; }
+  dpkg-deb -x "$Q"/linux-image-$KVER*_armhf.deb "$Q/kdeb"
   cp "$Q/kdeb/boot/vmlinuz-$KVER" "$Q/vmlinuz"
-  cp "$Q/kdeb/lib/modules/$KVER/kernel/drivers/mtd/nand/raw/nandsim.ko" "$Q/nandsim.ko"
+  KO="$Q/kdeb/lib/modules/$KVER/kernel/drivers/mtd/nand/raw/nandsim.ko"
+  [ -f "$KO" ] || { echo "FAIL: nandsim.ko not in this kernel deb at $KO"; exit 3; }
+  cp "$KO" "$Q/nandsim.ko"
 fi
 
 # 3. Static busybox for the initramfs (once).
 if [ ! -f "$Q/busybox" ]; then
-  apt-get download busybox-static
-  dpkg-deb -x busybox-static_*.deb "$Q/bbdeb"
+  ( cd "$Q" && rm -f busybox-static_*.deb && apt-get download busybox-static ) \
+    || { echo "FAIL: apt could not download busybox-static"; exit 3; }
+  dpkg-deb -x "$Q"/busybox-static_*.deb "$Q/bbdeb"
   cp "$Q/bbdeb/bin/busybox" "$Q/busybox"
 fi
 
@@ -79,6 +94,11 @@ timeout 240 qemu-system-arm -M virt -m 2048 -smp 2 -nographic \
   -kernel "$Q/vmlinuz" -initrd "$Q/initramfs.cpio.gz" \
   -append "console=ttyAMA0 rdinit=/init panic=1" > "$LOG" 2>&1 || true
 
+if ! grep -q '=RUN update 0' "$LOG"; then
+  echo "FAIL: qemu did not reach the update step (boot problem or timeout)."
+  echo "      Inspect $LOG. If the kernel did not boot, KVER may be wrong."
+  exit 3
+fi
 echo "===== update result ====="
 grep -iE 'update (loader|fdt|uboot|kernel|rootfs|app) (success|err)' "$LOG" || true
 echo "========================="

@@ -10,6 +10,46 @@ Stock (recovery) image: `DB_566128M5MP_W.4662_2508071282.....REOLINK.pak` in thi
 directory. Keep it. To revert, flash it back (give it a filename with a version
 number higher than whatever is currently installed, see step 4).
 
+## Cold-start recipe (test on qemu BEFORE flashing)
+
+A fresh session, from a clean checkout, runs this loop. Never flash a pak that
+has not passed both validators.
+
+```
+# 1. build the image
+docker build -t reobell-mtd cameras/D340W/firmware/tool
+
+# 2. stage the payload with the real admin password OUTSIDE the repo
+#    (repo cameras/D340W/sdcard/reobell/config stays PASSWORD=CHANGE_ME)
+cp -a cameras/D340W/sdcard/reobell ~/reobell_stage
+$EDITOR ~/reobell_stage/config          # set the real PASSWORD, BCAST, nick
+
+# 3. build the baked pak (repacks for the bigger rootfs; version 4664+)
+docker run --rm --cap-add MKNOD \
+  -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+  -e PAYLOAD=/stage -v ~/reobell_stage:/stage -e VER=4664_2509161282 \
+  reobell-mtd /repo/cameras/D340W/firmware/tool/build_reobell_pak.sh
+
+# 4. VALIDATE on qemu (both must pass; see section 4)
+docker run --rm --privileged -v /lib/modules:/lib/modules:ro \
+  -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+  reobell-mtd /repo/cameras/D340W/firmware/tool/validate_mount.sh /work/reobell_baked.pak
+printf 'FROM reobell-mtd\nRUN apt-get update -qq && apt-get install -y -qq qemu-system-arm qemu-user-static\n' | docker build -t reobell-qemu -
+docker run --rm --cap-add MKNOD \
+  -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+  reobell-qemu /repo/cameras/D340W/firmware/tool/validate_update_qemu.sh /work/reobell_baked.pak
+
+# 5. only if both PASS: name it and web-flash from a browser-readable $HOME path
+cp cameras/D340W/firmware/tool/work/reobell_baked.pak \
+   ~/reobell_flash/DB_566128M5MP_W.4664_2509161282.Reolink-Video-Doorbell-WiFi.OV05A10.5MP.WIFI8812.REOLINK.pak
+# then upload it in the web UI (section 5). NOT from /tmp: a snap/flatpak
+# Chromium cannot read /tmp and uploads an empty file.
+```
+
+The built pak carries the admin password, so it stays in `~/reobell_flash/`,
+never committed. What "PASS" means and how to read the qemu output is in
+section 4. Firmware facts the scripts rely on are in section 2.
+
 ## 0. The three things that make a modified pak flash
 
 1. **A rebuilt rootfs UBIFS the camera's Linux 4.19 kernel can mount** -- built
@@ -123,6 +163,15 @@ scripts under `tool/` automate them (each takes the pak path):
   PASS`). The `fdt.restore/uenv/sp/ep/NOUSE ... not found in img` lines are
   absent partitions on the single nandsim device and are EXPECTED; only rootfs
   and app matter. This is exactly how the 4664 pak was cleared before flashing.
+
+  **Caveat (kernel may age out):** `validate_update_qemu.sh` fetches the Debian
+  armhf kernel and busybox with `apt download`, so it needs network and the
+  configured `KVER` (default `6.1.0-47-armmp`) to still be in the Debian
+  archive. If that version is gone, `apt download` fails and the script exits
+  with a clear message; override it, e.g. `-e KVER=6.1.0-<newer>-armmp`, and note
+  that `nandsim.ko` must come from the SAME kernel deb (the script always takes
+  it from the downloaded kernel, so they stay matched). The `-M virt` board and
+  the `id_bytes=0x2c,0xda,0x90,0x95` nandsim geometry do not change.
 
 ## 5. Flash via the web UI
 
