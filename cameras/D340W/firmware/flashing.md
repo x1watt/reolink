@@ -126,14 +126,77 @@ Steps:
 3. Confirm: `GetDevInfo` `firmVer` becomes `v3.0.0.<VER>` and streaming/snapshot
    still work.
 
-## 6. Prepare the SD card
+## 6. Prepare the SD card (hook variant only)
 
 Copy `../../sdcard/reobell/` to the SD root and edit `reobell/config` (admin
 password, nick, broadcast address). On the next boot the flashed hook runs
 `<sd>/reobell/boot.sh`: it generates the device key once and starts the signed
 XPRS presence beacon + ring poller. See `../../sdcard/reobell/README.md`.
 
-## 7. Recovery
+## 7. Baking reobell into the rootfs (no SD card) -- the 4664 deployment
+
+Sections 1-5 build the SD-boot **hook** (firmVer 4663): a stock-shaped rootfs
+that only adds one line to `start_app`, then all logic lives on the SD card.
+The version actually running on the unit (firmVer **4664**, callsign `X4875H`)
+instead **bakes the whole reobell payload into the rootfs**, so the camera runs
+the camera-side XPRS daemon with no SD card. The reobell binary is a 5.7MB Dart
+AOT ARM build, which pushes the rootfs to 183 PEBs, past the stock 153-PEB slot,
+so this variant also **repacks** the pak with a larger rootfs section.
+
+Build it with `tool/build_reobell_pak.sh` (runs in the same `reobell-mtd`
+image). What it does, on top of sections 1-4:
+
+1. **Bake the payload.** Copy `../../sdcard/reobell/` into the extracted rootfs
+   at `/reobell/` (binary + `boot.sh` + `xprsbell.sh` + `config`), `chmod +x`
+   the three scripts.
+2. **Launch from `start_app`.** Append one backgrounded line:
+   `( sleep 40; /reobell/boot.sh ) >/mnt/tmp/reobell_boot.log 2>&1 &`. The 40s
+   delay lets the network and the local `api.cgi` come up first. `boot.sh`
+   generates the device key once at **`/mnt/para/reobell.key`** (persists across
+   reboots), starts the signed presence beacon, and supervises the ring poller.
+   (An earlier build also appended a `telnetd -l /bin/sh` debug line; the
+   camera's busybox has NO telnetd applet, so that line is inert. It is left out
+   of the repo script.)
+3. **Rebuild the rootfs UBIFS + UBI** exactly as section 3, but the result is
+   now ~184 PEBs (24051712 bytes). It must still fit the 32MB rootfs mtd
+   partition (`ROOTFS_PART = 33554432`); the script asserts this.
+4. **Repack the pak for the bigger rootfs.** The rootfs and app sections are
+   contiguous, so growing the rootfs shifts everything after it:
+   - new pak = `stock[:2159592]` + `new_rootfs_ubi` + `app` (version-bumped) +
+     `stock[app_end:]` (the trailing sections);
+   - rewrite the **section table**: rootfs (section 6) **length** at header
+     offset `12 + 6*64 + 60`, app (section 7) **start** at `12 + 7*64 + 56`
+     (`start = 2159592 + len(new_rootfs)`). `pakler` reports
+     `HEADER_HEADER_SIZE=12`, `SECTION_SIZE=64`, `HEADER_CRC_OFFSET=4`;
+   - bump `version_file` and `version.json` in the shifted app bytes (section 3
+     step, offsets are relative to the app start so they are unchanged);
+   - recompute the pak header CRC (section 2 formula) over the whole new pak.
+   The result parses back through `pakler.PAK.from_file` with a valid CRC and is
+   ~45.7MB (vs the stock ~41.7MB). Rename it to the official pattern with
+   `<VER> = 4664_2509161282` and flash via the web UI (section 5).
+
+   ```
+   docker build -t reobell-mtd cameras/D340W/firmware/tool
+   docker run --rm --cap-add MKNOD \
+     -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+     -e VER=4664_2509161282 reobell-mtd \
+     /repo/cameras/D340W/firmware/tool/build_reobell_pak.sh
+   ```
+
+**Password stays out of the repo.** The repo `../../sdcard/reobell/config` keeps
+`PASSWORD=CHANGE_ME`. To build for a real camera, copy that folder somewhere
+OUTSIDE the repo, put the real admin password in its `config`, and point the
+script at it with `-e PAYLOAD=/path/to/staged/reobell`. The built pak then
+contains the password, so it is kept local (`~/reobell_flash/`), never committed.
+
+Validate the repacked pak the same two ways as section 4 (nandsim mount, and
+`update 0 <pak> all` under qemu). Once booted, confirm reobell is live: it
+broadcasts a signed `t:identity` on UDP 4242 (any other LAN XPRS station should
+report `hears:X4875H`), and `xprsbell.sh` watches the local `GetEvents`
+`visitor.alarm_state` for a doorbell press and broadcasts a signed
+`t:message ... m:Someone at the front door`.
+
+## 8. Recovery
 
 The rootfs mounts read-only from `ubi0:rootfs`; a bad UBIFS = no boot. The
 loader/uboot/kernel are untouched by this mod, so U-Boot stays recoverable over

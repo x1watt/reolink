@@ -10,11 +10,18 @@ A single hook (`../firmware-hook.sh`) is appended to rootfs
 `<sd>/reobell/boot.sh` if present — otherwise nothing changes. Everything else
 in the firmware is byte-identical to stock (verified).
 
+This hook variant is one of two builds; the other bakes the whole reobell
+payload into the rootfs (firmVer 4664, the version actually deployed). See
+`flashing.md` (sections 1-6 for this hook, section 7 for the baked build) and
+`tool/` for the reusable Docker image and the baked-build script.
+
 ## Build the patched .pak (no device, no host root)
 
-    tool/fw_repack.sh        # uses Docker (mtd-utils) + pakler + ubi_reader
-
-Output: `cameras/D340W/firmware/modified/<name>_reobell.pak`. The script:
+Full validated steps are in `flashing.md`: build the `reobell-mtd` Docker image
+(`tool/Dockerfile`), split the stock pak (pakler), extract the rootfs UBIFS as
+root (ubi_reader), append the hook to `etc/init.d/start_app`, rebuild only the
+rootfs UBIFS + UBI with the D340W geometry, bump the version in `version_file`
+and `version.json`, and recompute the pak header CRC. The script:
 1. Splits the stock pak (pakler).
 2. Extracts the rootfs UBIFS **as root inside Docker** (preserves perms, owners,
    device nodes, symlinks — a non-root extract would corrupt the rootfs).
