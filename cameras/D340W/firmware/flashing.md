@@ -87,22 +87,42 @@ and the repo mounted read-only.
 
 `cameras/D340W/firmware/modified/` is gitignored; build outputs land there.
 
-## 4. Validate the image (no camera needed)
+## 4. Validate the image on qemu BEFORE flashing (no camera needed)
 
-- **Mounts on a kernel?** In a `--privileged` docker with the host modules
-  mounted (`-v /lib/modules:/lib/modules:ro`): `modprobe nandsim id_bytes=0x2c,0xda,0x90,0x95`,
-  write the rootfs UBI with `ubiformat -O 2048`, `ubiattach -O 2048`,
-  `mount -t ubifs`. Expect a clean mount, media format w4, and the hook present
-  in `etc/init.d/start_app`.
-- **Accepted by the camera's real flasher?** Run `/mnt/app/update` (the static
-  ARM flasher, extracted from the app fs) in qemu-system-arm with nandsim as
-  `/dev/mtd12`: boot a Debian armhf 6.1 kernel + an initramfs (static busybox +
-  `update` + the pak + nandsim.ko) whose init does
-  `insmod nandsim id_bytes=0x2c,0xda,0x90,0x95 access_delay=0 programm_delay=0 erase_delay=0`,
-  `mknod /dev/mtd12 c 90 0`, `update 0 /p.pak all`. Expect
-  `update rootfs success` and `update app success` with NO crc/magic/board
-  errors. (fdt.restore/uenv/sp/ep "err" are just absent partitions on one
-  nandsim device -- ignore them.)
+Always run both checks on the built pak before touching the camera. Two repo
+scripts under `tool/` automate them (each takes the pak path):
+
+- **`tool/validate_mount.sh <pak>` -- fast gate: does the rootfs mount?** It
+  carves the rootfs section by its section-table entry (so it works for the
+  repacked baked pak too), writes it to nandsim, and `mount -t ubifs`. Run it
+  `--privileged` with host modules mounted:
+  ```
+  docker run --rm --privileged -v /lib/modules:/lib/modules:ro \
+    -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+    reobell-mtd /repo/cameras/D340W/firmware/tool/validate_mount.sh /work/reobell_baked.pak
+  ```
+  Expect `>>> ROOTFS MOUNTED OK` and `>>> reobell launch line present in
+  start_app`. (A missing `/dev/ubi0_0` node reads as `MOUNT FAILED error -22`;
+  the script makes the node from sysfs, so a real failure is a genuine UBIFS
+  error in dmesg.)
+
+- **`tool/validate_update_qemu.sh <pak>` -- authoritative gate: does the
+  camera's OWN flasher accept it?** It extracts the static ARM `update` binary
+  from the pak's app fs, fetches the Debian armhf `6.1.0-47-armmp` kernel and its
+  matching `nandsim.ko`, builds a busybox initramfs that runs `update 0 /p.pak
+  all`, and boots `qemu-system-arm -M virt`. qemu-user cannot do the MTD ioctls,
+  so full-system qemu is required. Build the `reobell-qemu` image and run:
+  ```
+  printf 'FROM reobell-mtd\nRUN apt-get update -qq && apt-get install -y -qq qemu-system-arm qemu-user-static\n' | docker build -t reobell-qemu -
+  docker run --rm --cap-add MKNOD \
+    -v "$PWD":/repo -v "$PWD/cameras/D340W/firmware/tool/work":/work \
+    reobell-qemu /repo/cameras/D340W/firmware/tool/validate_update_qemu.sh /work/reobell_baked.pak
+  ```
+  **Pass = both `update rootfs success` and `update app success`, with no
+  crc/magic/board/version reject** (the script asserts this and prints `>>>
+  PASS`). The `fdt.restore/uenv/sp/ep/NOUSE ... not found in img` lines are
+  absent partitions on the single nandsim device and are EXPECTED; only rootfs
+  and app matter. This is exactly how the 4664 pak was cleared before flashing.
 
 ## 5. Flash via the web UI
 
