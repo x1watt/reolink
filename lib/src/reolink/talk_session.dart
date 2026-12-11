@@ -10,9 +10,11 @@ enum TalkState { idle, connecting, live, failed }
 
 /// Push-to-talk: microphone -> µ-law -> RTP -> the doorbell speaker.
 class TalkSession extends ChangeNotifier {
-  TalkSession(this.config);
+  TalkSession(this._configOf);
 
-  final DeviceConfig config;
+  /// Resolved on every [start], never captured: the doorbell's address changes
+  /// under us when the app re-discovers it after a DHCP move.
+  final DeviceConfig? Function() _configOf;
 
   RtspBackchannel? _channel;
   MicSource? _mic;
@@ -41,6 +43,10 @@ class TalkSession extends ChangeNotifier {
     _framesSent = 0;
     final mic = MicSource.create();
     try {
+      final config = _configOf();
+      if (config == null) {
+        throw StateError('No camera address known yet');
+      }
       if (!await mic.isAvailable()) {
         throw StateError('No microphone available on this system');
       }

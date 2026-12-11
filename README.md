@@ -21,11 +21,37 @@ Built against a **Reolink Video Doorbell WiFi (D340W)**, firmware
 | Dwell filter | `AiAlarm.stay_time`, the camera's own "must linger N seconds" filter |
 | XPRS bridge | on a button press, UDP-broadcasts an XPRS message to `255.255.255.255:4242` so every XPRS station on the LAN hears it |
 | Snapshot | `api.cgi cmd=Snap`, used for the notification thumbnail and the saved capture |
+| Keeping the picture alive | the live view watches mpv's own playback clock once a second and re-opens the stream, with backoff and no attempt limit, whenever frames stop arriving |
 | Clip | ffmpeg `-c copy` off the RTSP stream |
 
 ONVIF events are deliberately unused: the D340W reports `FixedTopicSet` with
 motion topics only and no visitor topic, so it cannot deliver a button press.
 See `doc/device-capabilities.md` for the full probe.
+
+## The live view heals itself
+
+A doorbell on WiFi drops RTSP sessions, reboots and changes address, so the
+live view assumes the stream will break and never ends up in a state that only
+an app restart can leave:
+
+- mpv's playback clock is checked every second. A picture that stops advancing
+  for a few seconds is a dead stream, however healthy it looks, and the view
+  re-opens it: 1s, 2s, 4s, 8s, then every 15s, for as long as the view is open.
+- ffmpeg's RTSP socket timeout (`demuxer-lavf-o: timeout=5000000`) is set, so a
+  silently dropped TCP session ends the stream instead of hanging the demuxer
+  forever on the last frame.
+- While the window sits in the tray the stream is stopped and the camera's
+  session is handed back; it comes up again when the window is raised. The
+  doorbell only allows a few concurrent sessions.
+- A ring that arrives while the live view is already open forces a re-open, so
+  what you see when the window jumps up is the door now, not a stale frame.
+- After three failed attempts on the main stream it falls back to the 640x480
+  substream; the HD button forces it back.
+- Whenever the picture is not known to be current the view says so: a
+  reconnecting overlay with the reason and a fresh still labelled with its age,
+  or a `FROZEN 4s` badge. A frozen frame is never presented as live.
+- Clips are recorded one at a time and `max session` (-5) is waited out rather
+  than hammered, so a burst of motion cannot starve the live view.
 
 ## Camera setup
 

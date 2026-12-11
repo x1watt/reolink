@@ -105,8 +105,10 @@ class AppController extends ChangeNotifier {
   FaceService get faceService => _faceService;
 
   /// The labeled per-person face folders + recognizer, for the Faces tab.
-  FaceStore get faceStore => _faceStore ??=
-      FaceStore(directoryOverride: settings.facesDir, service: _faceService);
+  FaceStore get faceStore => _faceStore ??= FaceStore(
+    directoryOverride: settings.facesDir,
+    service: _faceService,
+  );
 
   /// Public log hook for UI-layer diagnostics (e.g. tray events).
   void logDebug(String text) => _addLog(text);
@@ -280,7 +282,7 @@ class AppController extends ChangeNotifier {
     if (jpeg != null && wantFaces) {
       faces = await _recognizeFaces(event, jpeg, snapshotPath);
     }
-    if (settings.saveClip) unawaited(_recordClip(event));
+    if (settings.saveClip) _enqueueClip(event);
 
     // The unread badge is a passive tally, not a disturbance, so it counts
     // even while muted — that is exactly "what I missed".
@@ -403,7 +405,10 @@ class AppController extends ChangeNotifier {
           source: source,
           fullJpeg: jpeg,
         );
-        final m = faceStore.classify(hit.embedding, settings.faceMatchThreshold);
+        final m = faceStore.classify(
+          hit.embedding,
+          settings.faceMatchThreshold,
+        );
         if (m != null && (best == null || m.score > best.score)) best = m;
       }
       _addLog(
@@ -430,6 +435,31 @@ class AppController extends ChangeNotifier {
     return isRing
         ? 'Someone is at the door'
         : '${event.trigger.label} at the door';
+  }
+
+  /// Clips run one at a time, with at most one waiting.
+  ///
+  /// Each clip is an ffmpeg RTSP session, and the doorbell only allows a few at
+  /// once. A motion burst used to stack them, starve the live view and leave
+  /// the camera refusing new sessions until the app was restarted.
+  Future<void> _clipChain = Future<void>.value();
+  bool _clipQueued = false;
+
+  void _enqueueClip(DoorbellEvent event) {
+    if (_clipQueued) {
+      _addLog('Clip skipped, one is already waiting');
+      return;
+    }
+    _clipQueued = true;
+    _clipChain = _clipChain
+        .then((_) async {
+          _clipQueued = false;
+          await _recordClip(event);
+        })
+        .catchError((Object e) {
+          _clipQueued = false;
+          _addLog('Clip recording failed: $e');
+        });
   }
 
   Future<void> _recordClip(DoorbellEvent event) async {

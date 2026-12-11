@@ -16,6 +16,7 @@ import 'src/notify/notifier.dart';
 import 'src/reolink/event_poller.dart';
 import 'src/ui/home_screen.dart';
 import 'src/ui/live_view.dart';
+import 'src/ui/live_view_link.dart';
 
 Future<void> main(List<String> args) async {
   // Started by the autostart entry at login, the window would otherwise jump
@@ -99,6 +100,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   late final Notifier _notifier;
   late final AppController _controller;
   StreamSubscription<DoorbellEvent>? _openSub;
+  final LiveViewLink _link = LiveViewLink();
   bool _liveOpen = false;
   // True while the app raises its own window (a ring popup, tray open), so the
   // resulting focus event is not mistaken for the user acknowledging alerts.
@@ -145,7 +147,12 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
       public: widget.debugApiPublic,
       onOpenLive: ({String? headline}) => _openLive(headline: headline),
       onCloseLive: () => _navigator.currentState?.popUntil((r) => r.isFirst),
-      onHide: () => unawaited(windowManager.hide()),
+      onHide: () {
+        _link.windowVisible.value = false;
+        unawaited(windowManager.hide());
+      },
+      liveStatus: () => _link.status.value.toJson(),
+      onReopenLive: _link.requestReopen,
     );
     _debug = server;
     unawaited(server.start());
@@ -159,6 +166,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
     windowManager.removeListener(this);
     _openSub?.cancel();
     _controller.dispose();
+    _link.dispose();
     super.dispose();
   }
 
@@ -311,7 +319,17 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
     if (_quitting) return;
     // Closing the window hides it to the tray so the doorbell keeps being
     // watched; the tray's Quit item is the way to actually exit.
+    //
+    // window_manager has no hide/show events, so visibility is announced here,
+    // at our own call sites. An open live view uses it to hand the camera's
+    // RTSP session back while nobody is looking at it.
+    _link.windowVisible.value = false;
     await windowManager.hide();
+  }
+
+  @override
+  void onWindowMinimize() {
+    _link.windowVisible.value = false;
   }
 
   @override
@@ -322,29 +340,36 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
 
   @override
   void onWindowRestore() {
+    _link.windowVisible.value = true;
     if (_autoRaising) return; // our own un-minimise (e.g. a ring popup)
     _controller.markSeen();
   }
 
   Future<void> _openLive({String? headline}) async {
-    final config = _controller.config;
-    if (config == null) return;
+    if (_controller.config == null) return;
+    _link.headline.value = headline;
     await _raiseWindow();
-    if (_liveOpen) return;
+    if (_liveOpen) {
+      // The route is already up, possibly with a stream that died while the
+      // window sat in the tray. Raising it is not enough: a ring has to give
+      // the user a current picture, so force a re-open.
+      _link.requestReopen();
+      return;
+    }
     final navigator = _navigator.currentState;
     if (navigator == null) return;
     _liveOpen = true;
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => LiveViewScreen(
-          config: config,
+          controller: _controller,
           settings: widget.settings,
-          headline: headline,
-          api: _controller.api,
+          link: _link,
         ),
       ),
     );
     _liveOpen = false;
+    _link.headline.value = null;
   }
 
   /// Gets out of the way at login.
@@ -355,6 +380,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   Future<void> _goToBackground() async {
     try {
       await Future<void>.delayed(const Duration(milliseconds: 400));
+      _link.windowVisible.value = false;
       await windowManager.hide();
       if (await windowManager.isVisible()) {
         await windowManager.show();
@@ -370,6 +396,7 @@ class _DoorbellAppState extends State<DoorbellApp> with WindowListener {
   Future<void> _raiseWindow() async {
     if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) return;
     _autoRaising = true;
+    _link.windowVisible.value = true;
     try {
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();

@@ -22,6 +22,8 @@ class DebugServer {
     this.onOpenLive,
     this.onCloseLive,
     this.onHide,
+    this.liveStatus,
+    this.onReopenLive,
     this.port = 8787,
     this.public = false,
   });
@@ -37,6 +39,13 @@ class DebugServer {
 
   /// Hides the window the way the close button does (for testing raises).
   final void Function()? onHide;
+
+  /// Health of the live stream, so a soak test can assert on it without
+  /// looking at the screen.
+  final Map<String, dynamic> Function()? liveStatus;
+
+  /// Forces the open live view to re-negotiate its stream.
+  final void Function()? onReopenLive;
 
   final int port;
   final bool public;
@@ -208,6 +217,14 @@ class DebugServer {
       case 'POST /live/close':
         onCloseLive?.call();
         return _json(req, {'ok': onCloseLive != null, 'did': 'close live'});
+
+      case 'GET /live':
+        final status = liveStatus?.call();
+        return _json(req, {'ok': status != null, 'live': status ?? {}});
+
+      case 'POST /live/reopen':
+        onReopenLive?.call();
+        return _json(req, {'ok': onReopenLive != null, 'did': 'reopen live'});
 
       default:
         return _json(req, {

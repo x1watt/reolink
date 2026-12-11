@@ -216,7 +216,8 @@ class ReolinkApi {
     return (decoded as List).cast<Map<String, dynamic>>();
   }
 
-  /// Runs one command, logging in first and retrying once if the token died.
+  /// Runs one command, logging in first, retrying once if the token died and
+  /// backing off briefly if the camera's login pool is momentarily full.
   Future<Map<String, dynamic>> call(
     String cmd, {
     Map<String, dynamic>? param,
@@ -244,12 +245,25 @@ class ReolinkApi {
       return (entry['value'] as Map<String, dynamic>?) ?? const {};
     }
 
-    try {
-      return await attempt();
-    } on ReolinkApiException catch (e) {
-      if (!e.needsLogin) rethrow;
-      invalidateToken();
-      return attempt();
+    for (var tries = 0; ; tries++) {
+      try {
+        return await attempt();
+      } on ReolinkApiException catch (e) {
+        if (e.needsLogin && tries == 0) {
+          invalidateToken();
+          continue;
+        }
+        // `max session`: the device is fine, its concurrent-login pool is
+        // simply full for a moment (our own clip, talk-back and live sessions
+        // compete for it). Hammering makes it worse, so wait it out briefly
+        // instead of reporting the doorbell as lost.
+        if (e.maxSession && tries < 2) {
+          invalidateToken();
+          await Future<void>.delayed(Duration(seconds: tries == 0 ? 1 : 3));
+          continue;
+        }
+        rethrow;
+      }
     }
   }
 

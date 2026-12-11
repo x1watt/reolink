@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'reolink_api.dart';
 
@@ -69,6 +70,7 @@ class EventPoller {
   bool _inFlight = false;
   final Map<DoorbellTrigger, bool> _previous = {};
   int _consecutiveErrors = 0;
+  int _skipTicks = 0;
   bool _recovering = false;
 
   /// Called when polling keeps failing, so the app can re-run discovery.
@@ -81,6 +83,7 @@ class EventPoller {
     _running = true;
     _previous.clear();
     _consecutiveErrors = 0;
+    _skipTicks = 0;
     _states.add(
       const PollerState(
         PollerStatus.searching,
@@ -107,10 +110,18 @@ class EventPoller {
 
   Future<void> _tick() async {
     if (!_running || _inFlight) return;
+    // Back off while the camera is unhappy. At 400 ms a tick, polling a camera
+    // whose session pool is full would hit it 2.5 times a second and keep it
+    // full, including for the live view.
+    if (_skipTicks > 0) {
+      _skipTicks--;
+      return;
+    }
     _inFlight = true;
     try {
       final snap = await api.getEvents();
       _consecutiveErrors = 0;
+      _skipTicks = 0;
       _snapshots.add(snap);
       _states.add(
         PollerState(PollerStatus.connected, lastPoll: DateTime.now()),
@@ -118,16 +129,19 @@ class EventPoller {
       _emitEdges(snap);
     } catch (e) {
       _consecutiveErrors++;
+      // 0.8s, 1.6s, 3.2s, 6.4s, then every 10s.
+      _skipTicks = math.min(1 << _consecutiveErrors, 25);
       _states.add(PollerState(PollerStatus.error, message: '$e'));
       // A handful of misses is normal on WiFi. Once the camera has really gone
       // (DHCP change, Wi-Fi drop, sleep/resume), re-discover — and keep trying
-      // every 8 failures, not just once, so a first failed attempt does not
-      // leave the app stuck forever.
+      // every few failures, not just once, so a first failed attempt does not
+      // leave the app stuck forever. With the backoff above, five failures is
+      // roughly twenty seconds of silence.
       final handler = onLost;
       if (handler != null &&
           !_recovering &&
-          _consecutiveErrors >= 8 &&
-          _consecutiveErrors % 8 == 0) {
+          _consecutiveErrors >= 5 &&
+          _consecutiveErrors % 5 == 0) {
         _recovering = true;
         _states.add(
           const PollerState(

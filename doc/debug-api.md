@@ -24,6 +24,8 @@ driven without the GUI — no screenshots needed.
 | POST | `/reconnect` | re-run discovery |
 | POST | `/live/open` | open the live view |
 | POST | `/live/close` | close the live view |
+| GET  | `/live` | live stream health: phase, retry attempt, reason, host, main/sub, age of the last frame |
+| POST | `/live/reopen` | force the open live view to re-negotiate its stream |
 
 ## Examples
 
@@ -32,3 +34,11 @@ driven without the GUI — no screenshots needed.
     curl -X POST localhost:8787/ring
     curl -X POST localhost:8787/xprs/test
     curl -X POST localhost:8787/reconnect
+    curl -s localhost:8787/live | jq .live
+    curl -X POST localhost:8787/live/reopen
+
+`GET /live` is the one to watch during a soak test: `phase` should be `live`
+with a small `last_progress_age_ms` and `attempt` back at 0. A `phase` of
+`live` together with a `last_progress_age_ms` above a few thousand would mean
+the picture froze without the view noticing, which is the bug the recovery
+logic exists to prevent.
