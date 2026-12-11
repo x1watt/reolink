@@ -173,13 +173,24 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
     if (!LiveRecoveryPolicy.isFailureLog(level: log.level, text: log.text)) {
       return;
     }
-    _onFailure('${log.prefix}: ${log.text.trim()}');
+    _onFailure('${log.prefix}: ${log.text.trim()}', onlyIfStalled: true);
   }
 
-  void _onFailure(String reason) {
+  /// [onlyIfStalled] is for signals that can also appear while the stream is
+  /// perfectly healthy. An RTSP server that complains in its log has not
+  /// necessarily stopped sending pictures, and throwing away a session that is
+  /// still delivering frames would be its own kind of breakage.
+  void _onFailure(String reason, {bool onlyIfStalled = false}) {
     if (!mounted || _disposed) return;
     if (_phase == LivePhase.released) return;
     if (_opening) return; // the open path reports its own failures
+    if (onlyIfStalled &&
+        _phase == LivePhase.live &&
+        DateTime.now().difference(_lastProgressAt) <
+            const Duration(seconds: 2)) {
+      debugPrint('live: ignoring while frames flow: $reason');
+      return;
+    }
     _scheduleRetry(reason);
   }
 
@@ -213,6 +224,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
 
     if (_opening) {
       _refreshStaleLabel(now);
+      _publish();
       return;
     }
 
@@ -235,6 +247,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       }
       if (_resumeNudges < 3) {
         _refreshStaleLabel(now);
+        _publish();
         return;
       }
     }
@@ -258,6 +271,7 @@ class _LiveViewScreenState extends State<LiveViewScreen> {
       _lastProgressAt = now;
     }
     _refreshStaleLabel(now);
+    _publish();
   }
 
   /// Keeps the "FROZEN 3s" badge honest without repainting every frame.

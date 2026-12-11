@@ -218,6 +218,10 @@ class DebugServer {
         onCloseLive?.call();
         return _json(req, {'ok': onCloseLive != null, 'did': 'close live'});
 
+      case 'POST /window/hide':
+        onHide?.call();
+        return _json(req, {'ok': onHide != null, 'did': 'hide window'});
+
       case 'GET /live':
         final status = liveStatus?.call();
         return _json(req, {'ok': status != null, 'live': status ?? {}});
@@ -250,6 +254,8 @@ class DebugServer {
             'POST /reconnect',
             'POST /live/open',
             'POST /live/close',
+            'GET /live',
+            'POST /live/reopen',
             'POST /window/hide',
           ],
         }, status: 404);

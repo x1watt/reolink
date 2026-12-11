@@ -26,6 +26,7 @@ driven without the GUI — no screenshots needed.
 | POST | `/live/close` | close the live view |
 | GET  | `/live` | live stream health: phase, retry attempt, reason, host, main/sub, age of the last frame |
 | POST | `/live/reopen` | force the open live view to re-negotiate its stream |
+| POST | `/window/hide` | hide the window to the tray, the way the close button does |
 
 ## Examples
 

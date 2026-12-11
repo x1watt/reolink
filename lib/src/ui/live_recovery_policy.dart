@@ -54,17 +54,23 @@ class LiveRecoveryPolicy {
       attempt >= 6 && attempt % 6 == 0;
 
   static final List<RegExp> _failurePatterns = [
+    RegExp(r'connection (refused|reset|timed out)', caseSensitive: false),
     RegExp(r'timed out', caseSensitive: false),
-    RegExp(r'timeout', caseSensitive: false),
-    RegExp(r'connection', caseSensitive: false),
-    RegExp(r'could not', caseSensitive: false),
-    RegExp(r'failed to', caseSensitive: false),
-    RegExp(r'no frame', caseSensitive: false),
+    RegExp(r'could not (connect|open)', caseSensitive: false),
+    RegExp(r'failed to (open|recognize|connect)', caseSensitive: false),
+    RegExp(r'unable to (open|connect)', caseSensitive: false),
+    RegExp(
+      r'(no route to host|network is unreachable|host is down)',
+      caseSensitive: false,
+    ),
+    RegExp(r'broken pipe', caseSensitive: false),
     RegExp(r'end of file', caseSensitive: false),
     RegExp(r'\bEOF\b'),
-    RegExp(r'rtsp', caseSensitive: false),
-    RegExp(r'unable to', caseSensitive: false),
-    RegExp(r'broken pipe', caseSensitive: false),
+    RegExp(
+      r'method (DESCRIBE|SETUP|PLAY|OPTIONS) failed',
+      caseSensitive: false,
+    ),
+    RegExp(r'401 unauthorized', caseSensitive: false),
     RegExp(r'invalid data found', caseSensitive: false),
   ];
 
@@ -74,9 +80,15 @@ class LiveRecoveryPolicy {
   /// of a short list and whose text starts with `tcp:`, which real RTSP demuxer
   /// failures (prefix `ffmpeg/demuxer`) never match, so the raw log is the
   /// dependable source and this is its filter.
+  ///
+  /// Only `error` and `fatal` count. The doorbell's RTSP server is chatty at
+  /// warn level during a perfectly good session ("rtsp: CSeq 6 expected, 0
+  /// received"), and treating that as a dead stream re-opened a stream that
+  /// was already playing. Anything a warning really does break shows up as a
+  /// standing picture a second later, which the heartbeat catches.
   static bool isFailureLog({required String level, required String text}) {
     final l = level.toLowerCase();
-    if (l != 'error' && l != 'fatal' && l != 'warn') return false;
+    if (l != 'error' && l != 'fatal') return false;
     return _failurePatterns.any((p) => p.hasMatch(text));
   }
 }

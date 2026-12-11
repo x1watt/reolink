@@ -97,7 +97,33 @@ void main() {
       }
     });
 
-    test('ignores ordinary chatter and lower log levels', () {
+    test('ignores the chatter a healthy doorbell session produces', () {
+      // Real lines seen from the D340W while the picture was up. Treating
+      // these as a dead stream re-opened a stream that was already playing.
+      const benign = [
+        'rtsp: CSeq 6 expected, 0 received.',
+        'Using hardware decoding (vaapi).',
+        'Audio/Video desynchronisation detected!',
+        'rtsp: UDP timeout, retrying with TCP',
+      ];
+      for (final text in benign) {
+        expect(
+          LiveRecoveryPolicy.isFailureLog(level: 'warn', text: text),
+          isFalse,
+          reason: text,
+        );
+      }
+      expect(
+        LiveRecoveryPolicy.isFailureLog(
+          level: 'error',
+          text: 'rtsp: CSeq 6 expected, 0 received.',
+        ),
+        isFalse,
+        reason: 'mentioning rtsp is not a failure by itself',
+      );
+    });
+
+    test('ignores lower log levels and empty text', () {
       expect(
         LiveRecoveryPolicy.isFailureLog(
           level: 'info',
@@ -108,7 +134,7 @@ void main() {
       expect(
         LiveRecoveryPolicy.isFailureLog(
           level: 'warn',
-          text: 'Using hardware decoding (vaapi).',
+          text: 'Could not connect',
         ),
         isFalse,
       );
